@@ -1,5 +1,5 @@
 # DocGrid | Engineering handoff v0.1
-Baseline: 2026-11-30 • Status: proposed, awaiting owner review
+Baseline: 2026-11-30 • Status: owner approved the design baseline and M01 kickoff
 
 Self-hosted PDF ingestion, processing and search platform; a deliberate learning vehicle for Java backend engineering and distributed systems. This pack is repository-ready Markdown, CSV and YAML, not an implemented application.
 
@@ -14,7 +14,7 @@ Self-hosted PDF ingestion, processing and search platform; a deliberate learning
 8. `planning/backlog.csv`, `planning/traceability.csv`, `docs/08-roadmap.md` — execution.
 9. `docs/adr/0001-baseline.md`, `docs/09-operations.md`, `docs/10-learning.md` — decisions, runbooks and learning.
 
-Start with M01 only. No Kafka, Kubernetes, distributed services or frontend polish until explicitly authorized by milestone. All thresholds are proposed lab targets; no production readiness claim. SRS controls scope; contracts must match SRS; resolve conflicts via reviewed change, never by silent assumption.
+M01 starts with repository setup (DG-001), then toolchain verification (DG-002). No Kafka, Kubernetes, distributed services or frontend polish until explicitly authorized by milestone. All thresholds are proposed lab targets; no production readiness claim. SRS controls scope; contracts must match SRS; resolve conflicts via reviewed change, never by silent assumption.
 
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.
