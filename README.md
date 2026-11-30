@@ -16,5 +16,5 @@ Self-hosted PDF ingestion, processing and search platform; a deliberate learning
 
 Start with M01 only. No Kafka, Kubernetes, distributed services or frontend polish until explicitly authorized by milestone. All thresholds are proposed lab targets; no production readiness claim. SRS controls scope; contracts must match SRS; resolve conflicts via reviewed change, never by silent assumption.
 
-## License
-The DocGrid handoff is available under the [MIT License](LICENSE).
+## Copyright
+Copyright © 2026 SalilHarit. All rights reserved.
