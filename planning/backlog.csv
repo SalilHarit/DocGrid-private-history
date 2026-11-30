@@ -1,7 +1,7 @@
 ticket,milestone,title,priority,dependency,requirements,acceptance,status
 DG-001,M01,Repository and docs,P0,,NFR-05,README and contribution workflow committed,Done
-DG-002,M01,Verify toolchain and pin versions,P0,DG-001,NFR-05,Version outputs and ADR recorded,In review
-DG-003,M01,Initialize Boot application and profiles,P0,DG-002,NFR-05,Wrapper clean build passes,Not started
+DG-002,M01,Verify toolchain and pin versions,P0,DG-001,NFR-05,Version outputs and ADR recorded,Done
+DG-003,M01,Initialize Boot application and profiles,P0,DG-002,NFR-05,Wrapper clean build passes,In review
 DG-004,M01,Compose database and Flyway baseline,P0,DG-003,NFR-05,DB health and migration smoke test,Not started
 DG-005,M01,Testcontainers and CI,P0,DG-004,NFR-05,Clean CI test with real DB,Not started
 DG-006,M01,Owner walkthrough and gate,P0,DG-005,NFR-05,Owner explains setup and approves M02,Not started

@@ -1,0 +1,7 @@
+spring:
+  autoconfigure:
+    # DG-004 supplies the local PostgreSQL connection.
+    exclude: org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  security:
+    user:
+      password: ${DOCGRID_DEV_PASSWORD}

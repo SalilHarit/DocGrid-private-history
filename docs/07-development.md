@@ -12,5 +12,6 @@ API: version prefix, documented status codes, consistent problem details, stable
 ## Automation and delivery
 M01 CI on push/PR: checkout, JDK 21, wrapper validation, build/test, upload reports on failure. Add format/static checks and dependency scan as tools selected. Testcontainers requires Docker-capable runner. Later build immutable image tagged commit SHA; scan before publishing; deploy only after approval; record migration compatibility and rollback strategy. No automatic public deployment. Scripts should expose setup, test, local up/down, seed, benchmark and backup/restore as milestones require; scripts not yet implemented.
 
-## Proposed local workflow
-`cd apps/backend` then `./gradlew clean check` (Windows: `gradlew.bat clean check`); `docker compose -f infrastructure/docker/compose.yml up -d` from root once compose file exists; `./gradlew bootRun --args='--spring.profiles.active=dev'`. These commands are intended interfaces, not verified executable commands yet. M01 must make them real and record outputs.
+## Local workflow
+
+Build the scaffold from `apps/backend` with `./gradlew --no-daemon clean build` (Windows: `.\gradlew.bat --no-daemon clean build`). See the [README](../README.md#m01-toolchain) for the dev startup command and health check. DG-004 adds the PostgreSQL Compose workflow and replaces the temporary dev datasource exclusion with PostgreSQL configuration. DG-005 adds a separate integration test with an ephemeral database.

@@ -1,0 +1,16 @@
+server:
+  address: 127.0.0.1
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+spring:
+  application:
+    name: docgrid
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate

@@ -1,7 +1,7 @@
 # DocGrid | Engineering handoff v0.1
 Baseline: 2026-11-30 • Status: owner approved the design baseline and M01 kickoff
 
-Self-hosted PDF ingestion, processing and search platform; a deliberate learning vehicle for Java backend engineering and distributed systems. This pack is repository-ready Markdown, CSV and YAML, not an implemented application.
+DocGrid is a self-hosted PDF processing and search project for learning Java backend engineering and distributed systems. The backend scaffold lives in `apps/backend`. Document upload and retrieval begin in M02.
 
 ## Reading order
 1. `docs/01-charter.md` — business scope and stakeholders.
@@ -14,11 +14,31 @@ Self-hosted PDF ingestion, processing and search platform; a deliberate learning
 8. `planning/backlog.csv`, `planning/traceability.csv`, `docs/08-roadmap.md` — execution.
 9. `docs/adr/0001-baseline.md`, `docs/09-operations.md`, `docs/10-learning.md` — decisions, runbooks and learning.
 
-M01 starts with repository setup (DG-001), then toolchain verification (DG-002). No Kafka, Kubernetes, distributed services or frontend polish until explicitly authorized by milestone. All thresholds are proposed lab targets; no production readiness claim. SRS controls scope; contracts must match SRS; resolve conflicts via reviewed change, never by silent assumption.
+M01 covers repository setup, toolchain verification, the backend scaffold, and database and CI checks. Kafka, Kubernetes, distributed services, and frontend polish require milestone approval. All thresholds are proposed lab targets. The SRS controls scope and the API contract follows the SRS. Resolve conflicts through a reviewed change.
 
 ## M01 toolchain
 
-Use JDK 21 (verified with Temurin 21.0.10+7), Spring Boot 4.2.0 and Gradle 9.9.3. DG-003 will add the Gradle Wrapper and configure its distribution checksum. See [ADR-0002](docs/adr/0002-m01-toolchain.md) for the pin, compatibility sources and local environment checks.
+Use JDK 21 (verified with Temurin 21.0.10+7), Spring Boot 4.2.0 and the checked-in Gradle 9.9.3 Wrapper. The Wrapper checks the distribution SHA-256 on download. See [ADR-0002](docs/adr/0002-m01-toolchain.md) for the toolchain decision.
+
+From the repository root in PowerShell, build and test the scaffold.
+
+```powershell
+cd apps/backend
+.\gradlew.bat --no-daemon clean build
+```
+
+Start the `dev` profile from `apps/backend` to check the service on your machine.
+
+```powershell
+$env:DOCGRID_DEV_PASSWORD = [guid]::NewGuid().ToString('N')
+try {
+    .\gradlew.bat bootRun --args='--spring.profiles.active=dev'
+} finally {
+    Remove-Item Env:DOCGRID_DEV_PASSWORD
+}
+```
+
+In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health`. Look for `"status":"UP"` in the JSON response. The dev profile and test suite run without PostgreSQL at this step. The tests start a loopback server on a random port and check health, anonymous access and database isolation.
 
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.

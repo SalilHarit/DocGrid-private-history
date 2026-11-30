@@ -1,6 +1,6 @@
 # ADR-0002: Pin the M01 build toolchain
 
-Status: Proposed for owner review | 2026-11-30 | DG-002 | NFR-05
+Status: Accepted | 2026-11-30 | DG-002 | NFR-05
 
 Use Java language level 21 and verify the Windows setup with Eclipse Temurin 21.0.10+7. Use Spring Boot 4.2.0, the stable default listed by Spring Initializr at verification time. Use Gradle 9.9.3, the current patch release in the Gradle 9 line at verification time. Spring Boot 4.2 supports Java 21 and Gradle 9.x, and Gradle supports running on Java 21. DG-003 will pin the Spring Boot plugin, use its dependency BOM for managed dependencies, and set the Java toolchain and Gradle Wrapper.
 
