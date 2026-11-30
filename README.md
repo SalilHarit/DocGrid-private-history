@@ -16,5 +16,9 @@ Self-hosted PDF ingestion, processing and search platform; a deliberate learning
 
 M01 starts with repository setup (DG-001), then toolchain verification (DG-002). No Kafka, Kubernetes, distributed services or frontend polish until explicitly authorized by milestone. All thresholds are proposed lab targets; no production readiness claim. SRS controls scope; contracts must match SRS; resolve conflicts via reviewed change, never by silent assumption.
 
+## M01 toolchain
+
+Use JDK 21 (verified with Temurin 21.0.10+7), Spring Boot 4.2.0 and Gradle 9.9.3. DG-003 will add the Gradle Wrapper and configure its distribution checksum. See [ADR-0002](docs/adr/0002-m01-toolchain.md) for the pin, compatibility sources and local environment checks.
+
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.
