@@ -1,0 +1,21 @@
+ticket,milestone,title,priority,dependency,requirements,acceptance,status
+DG-001,M01,Repository and docs,P0,,NFR-05,README and contribution workflow committed,Not started
+DG-002,M01,Verify toolchain and pin versions,P0,DG-001,NFR-05,Version outputs and ADR recorded,Not started
+DG-003,M01,Initialize Boot application and profiles,P0,DG-002,NFR-05,Wrapper clean build passes,Not started
+DG-004,M01,Compose database and Flyway baseline,P0,DG-003,NFR-05,DB health and migration smoke test,Not started
+DG-005,M01,Testcontainers and CI,P0,DG-004,NFR-05,Clean CI test with real DB,Not started
+DG-006,M01,Owner walkthrough and gate,P0,DG-005,NFR-05,Owner explains setup and approves M02,Not started
+DG-007,M02,Upload and private storage,P0,DG-006,FR-001 FR-002,T01 T03,Not started
+DG-008,M02,Ownership and metadata queries,P0,DG-007,FR-003 FR-004,T02,Not started
+DG-009,M03,Processor and extraction,P0,DG-008,FR-005,T04,Not started
+DG-010,M04,Durable jobs and idempotency,P1,DG-009,FR-006 FR-007,T05,Not started
+DG-011,M04,Claims leases and cancellation,P1,DG-010,FR-008 FR-009,T06,Not started
+DG-012,M05,Module verification,P1,DG-011,NFR-09,T14 and contention baseline,Not started
+DG-013,M06,Separate worker and OCR,P1,DG-012,FR-010,T07,Not started
+DG-014,M07,Kafka outbox inbox,P1,DG-013,FR-011,T08,Not started
+DG-015,M08,Search and comparison,P1,DG-014,FR-012 FR-013,T09,Not started
+DG-016,M08,Pipeline DAG,P1,DG-015,FR-014,T09,Not started
+DG-017,M09,Security and reconciliation,P1,DG-016,FR-015,T10,Not started
+DG-018,M10,Observability and delivery,P1,DG-017,FR-016,T11,Not started
+DG-019,M11,Kubernetes rollout,P1,DG-018,FR-017,T11,Not started
+DG-020,M12,Benchmarks and restore,P1,DG-019,NFR-03 NFR-04 NFR-07 NFR-10,T12 T13 T14,Not started

@@ -1,0 +1,298 @@
+openapi: 3.0.3
+info:
+  title: DocGrid Stage 1 API
+  version: 0.1.0
+  description: Proposed local-only contract. Authentication adapter is dev-only; production
+    uses OIDC.
+servers:
+- url: http://localhost:8080
+security:
+- devBasic: []
+paths:
+  /api/v1/documents:
+    post:
+      operationId: uploadDocument
+      description: FR-001/002/004. One immutable original per upload. Default maximum
+        50 MiB.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+              required:
+              - file
+      responses:
+        '201':
+          description: Created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+          headers:
+            Location:
+              schema: &id003
+                type: string
+              description: Document metadata URI
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '413':
+          description: Upload too large
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '415':
+          description: Unsupported file type
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Malformed document or extraction policy exceeded
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Dependency unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+    get:
+      operationId: listDocuments
+      parameters:
+      - name: page
+        in: query
+        schema:
+          type: integer
+          minimum: 0
+          default: 0
+      - name: size
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 20
+      responses:
+        '200':
+          description: Owner-visible documents ordered by createdAt descending, id
+            descending
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentPage'
+        '400':
+          description: Invalid request
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Dependency unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/documents/{id}:
+    get:
+      operationId: getDocument
+      parameters:
+      - &id001
+        name: id
+        in: path
+        required: true
+        schema: &id002
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Document metadata
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Document'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found or inaccessible
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Dependency unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/documents/{id}/content:
+    get:
+      operationId: downloadDocument
+      parameters:
+      - *id001
+      responses:
+        '200':
+          description: Original PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found or inaccessible
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Dependency unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+  /api/v1/documents/{id}/extract-text:
+    post:
+      operationId: extractText
+      parameters:
+      - *id001
+      responses:
+        '200':
+          description: Bounded synchronous native text extraction (M03)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Extraction'
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '404':
+          description: Not found or inaccessible
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '503':
+          description: Dependency unavailable
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '422':
+          description: Malformed document or extraction policy exceeded
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+components:
+  securitySchemes:
+    devBasic:
+      type: http
+      scheme: basic
+  schemas:
+    Document:
+      type: object
+      properties:
+        id: *id002
+        versionId: *id002
+        title: *id003
+        sha256:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        sizeBytes:
+          type: integer
+          format: int64
+          minimum: 0
+        createdAt:
+          type: string
+          format: date-time
+        duplicateDetected:
+          type: boolean
+      required:
+      - id
+      - versionId
+      - title
+      - sha256
+      - sizeBytes
+      - createdAt
+      - duplicateDetected
+    DocumentPage:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Document'
+        page: &id004
+          type: integer
+          minimum: 0
+        size: *id004
+        totalElements:
+          type: integer
+          format: int64
+      required:
+      - items
+      - page
+      - size
+      - totalElements
+    Extraction:
+      type: object
+      properties:
+        documentId: *id002
+        outcome:
+          type: string
+          enum:
+          - EXTRACTED
+          - OCR_REQUIRED
+        text: *id003
+      required:
+      - documentId
+      - outcome
+      - text
+    Problem:
+      type: object
+      properties:
+        type: *id003
+        title: *id003
+        status:
+          type: integer
+        detail: *id003
+        correlationId: *id003
+      required:
+      - title
+      - status

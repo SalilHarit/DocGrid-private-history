@@ -1,0 +1,44 @@
+# Low-level design: vertical slice and durable jobs
+Proposed, not implemented.
+
+## Package structure
+`com.codeforgelabs.docgrid.{document,storage,processing,job,identity,configuration}`; each module can have api/application/domain/infrastructure packages. Keep dependencies inward; API DTOs independent of JPA. Avoid interfaces for every class: use ports for replaceable/external boundaries.
+
+| Component | Contract / responsibility |
+|---|---|
+| DocumentController | HTTP mapping, validated DTOs, principal; no domain computation |
+| DocumentService | Coordinate upload, authorization, metadata and compensation |
+| StoragePort | stage(stream, limit), promote(key), open(key), delete(key); close streams |
+| LocalStorageAdapter | Private root, random keys, atomic rename on same filesystem where supported |
+| DocumentRepository | Persist/query metadata with ownership predicate |
+| DocumentProcessor | process(input, limits) -> typed result or classified failure |
+| PdfTextProcessor | PDFBox native text extraction; bounded input/output |
+| JobService | Submit/claim/heartbeat/finish/cancel transitions |
+| JobDispatcher | Poll only available executor capacity; no unbounded in-memory queue |
+
+## Data model (logical)
+| Table | Key fields / constraints |
+|---|---|
+| document | id UUID PK, workspace_id, owner_id, title, created_at, current_version_id; index workspace/owner/created_at/id |
+| document_version | id UUID PK, document_id FK, version_no, object_id FK, media_type, page_count nullable; unique document/version_no |
+| stored_object | id UUID PK, storage_key unique, sha256, size_bytes >=0, created_at; index workspace/digest if workspace stored here |
+| processing_job | id UUID PK, version_id, owner_id, type, processor_version, state, attempt_count, max_attempts, next_run_at, lease_until, lease_token, progress_done/total, result_key, error_code, version; index state/next_run_at |
+| job_attempt | id UUID PK, job_id FK, attempt_no, worker_id, started_at, ended_at, outcome; unique job/attempt_no |
+| idempotency_record | workspace_id, actor_id, operation, key, request_hash, job_id; composite unique scope/key |
+| outbox_event | event_id PK, aggregate_id, type, payload, created_at, published_at nullable |
+| inbox_event | consumer_name, event_id composite PK, processed_at |
+| audit_event | id PK, actor_id, action, resource_id, outcome, occurred_at, correlation_id |
+
+Stage 1 uses document/version/object only plus minimum identity/audit support; do not create future tables prematurely. Resolve current-version FK insertion using nullable field then set in transaction or derive version. All migrations forward-only after shared release; timestamps timestamptz; never use floating point for exact size/count.
+
+## Upload sequence and consistency
+1. Authenticate and validate request limits. Stream to unique staging file while hashing/counting; validate PDF with bounded parser. Never trust filename or store under user-controlled path.
+2. Promote staged file to unique immutable final key. In short DB transaction create object, document and version metadata. Return 201 only after commit.
+3. If DB fails, best-effort delete known orphan; if commit outcome uncertain, query by generated ID before deletion. If process crashes between promotion and commit, reconciliation scans unreferenced objects older than a grace interval, confirms no active ingestion and quarantines before deletion. MVP manual reconciliation is acceptable; document procedure. A DB transaction cannot roll back file I/O.
+4. Download checks ownership before streaming; missing object is controlled 503 and alert, not empty success. No overwrite of original.
+
+## Durable job algorithm (M04)
+States CREATED (internal), QUEUED, RUNNING, RETRY_WAIT, CANCEL_REQUESTED, SUCCEEDED, FAILED, CANCELLED. Submit atomically writes QUEUED and idempotency record. Claim in short transaction: select eligible QUEUED/RETRY_WAIT rows ordered by next_run_at/id using FOR UPDATE SKIP LOCKED; update to RUNNING, increment attempt, assign unique lease token and expiry, insert attempt, commit. Execute outside transaction. Heartbeat extends lease conditional on current token and unexpired lease. Completion transaction conditionally updates matching RUNNING token and unexpired lease; stale completion rejected. Result bytes written under unique attempt key; accepted reference becomes authoritative; orphan attempts reconciled. Cancellation takes row lock or CAS: queued -> CANCELLED, running -> CANCEL_REQUESTED; worker checks and acknowledges; expired cancel request becomes CANCELLED. If success wins first, cancel returns conflict. Expired running jobs retry or fail based on attempts. Use database clock for leases. Default lab lease 60s, heartbeat 15s, max 3 attempts, exponential retry with jitter capped 60s; tune by workload. Permanent invalid PDF never retries.
+
+## First slice class exercise
+Implement SHA-256 streaming with InputStream and fixed buffer; explain O(n) time/O(1) auxiliary buffer memory. Define processor strategy only after first processor; compare concrete injection versus interface. Unit tests for hash and errors, integration tests for PostgreSQL and file consistency. No async job, Kafka or distributed worker in this slice. Native extraction endpoint synchronous for bounded fixture set only; production untrusted parsing requires process sandbox and enforced timeout.
