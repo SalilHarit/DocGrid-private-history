@@ -14,4 +14,4 @@ M01 CI on push/PR: checkout, JDK 21, wrapper validation, build/test, upload repo
 
 ## Local workflow
 
-Build the scaffold from `apps/backend` with `./gradlew --no-daemon clean build` (Windows: `.\gradlew.bat --no-daemon clean build`). See the [README](../README.md#m01-toolchain) for the dev startup command and health check. DG-004 adds the PostgreSQL Compose workflow and replaces the temporary dev datasource exclusion with PostgreSQL configuration. DG-005 adds a separate integration test with an ephemeral database.
+Build the scaffold from `apps/backend` with `./gradlew --no-daemon clean build` (Windows: `.\gradlew.bat --no-daemon clean build`). See the [README](../README.md#run-locally-with-postgresql) for the PostgreSQL Compose workflow, dev startup and health check. The Compose image is pinned by digest and the app validates the schema after Flyway applies migrations. DG-005 adds a separate integration test with an ephemeral database.

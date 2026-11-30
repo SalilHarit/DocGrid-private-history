@@ -27,9 +27,31 @@ cd apps/backend
 .\gradlew.bat --no-daemon clean build
 ```
 
-Start the `dev` profile from `apps/backend` to check the service on your machine.
+## Run locally with PostgreSQL
+
+From the repository root in PowerShell, create the local database settings from the example.
 
 ```powershell
+if (-not (Test-Path infrastructure/docker/.env)) {
+    Copy-Item infrastructure/docker/.env.example infrastructure/docker/.env
+}
+```
+
+Set `DOCGRID_DB_PASSWORD` in `infrastructure/docker/.env` to a strong local password. Keep the same value while using the existing development volume. The file is ignored by Git. Load the settings and start PostgreSQL from the repository root.
+
+```powershell
+$settings = Get-Content -Raw infrastructure/docker/.env | ConvertFrom-StringData
+$env:DOCGRID_DB_PASSWORD = $settings.DOCGRID_DB_PASSWORD
+$env:DOCGRID_DB_PORT = $settings.DOCGRID_DB_PORT
+docker compose -f infrastructure/docker/compose.yml up -d --wait --wait-timeout 60
+```
+
+Compose uses PostgreSQL 17.12 pinned by image digest. It publishes the database on `127.0.0.1:55432` by default and saves data in a named volume. If you change `DOCGRID_DB_PORT`, use the same value for Compose and the app.
+
+Start the `dev` profile in the same shell.
+
+```powershell
+cd apps/backend
 $env:DOCGRID_DEV_PASSWORD = [guid]::NewGuid().ToString('N')
 try {
     .\gradlew.bat bootRun --args='--spring.profiles.active=dev'
@@ -38,7 +60,9 @@ try {
 }
 ```
 
-In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health`. Look for `"status":"UP"` in the JSON response. The dev profile and test suite run without PostgreSQL at this step. The tests start a loopback server on a random port and check health, anonymous access and database isolation.
+On startup, Flyway applies the baseline in the `docgrid` schema, then Hibernate validates the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health` and look for `"status":"UP"`. The scaffold tests run independently of the dev database.
+
+After stopping the app, run `docker compose -f infrastructure/docker/compose.yml down` from the repository root in the shell where you loaded the settings. The named volume keeps the database for the next run.
 
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.
