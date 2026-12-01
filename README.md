@@ -20,12 +20,14 @@ M01 covers repository setup, toolchain verification, the backend scaffold, and d
 
 Use JDK 21 (verified with Temurin 21.0.10+7), Spring Boot 4.2.0 and the checked-in Gradle 9.9.3 Wrapper. The Wrapper checks the distribution SHA-256 on download. See [ADR-0002](docs/adr/0002-m01-toolchain.md) for the toolchain decision.
 
-From the repository root in PowerShell, build and test the scaffold.
+Start Docker Desktop with Linux containers, then build and test from the repository root in PowerShell.
 
 ```powershell
 cd apps/backend
 .\gradlew.bat --no-daemon clean build
 ```
+
+The build includes a Flyway migration test against fresh PostgreSQL started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Backend CI runs the same build on pull requests to `main` and pushes to `main`.
 
 ## Run locally with PostgreSQL
 
@@ -60,7 +62,7 @@ try {
 }
 ```
 
-On startup, Flyway applies the baseline in the `docgrid` schema, then Hibernate validates the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health` and look for `"status":"UP"`. The scaffold tests run independently of the dev database.
+On startup, Flyway applies the baseline in the `docgrid` schema, then Hibernate validates the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health` and look for `"status":"UP"`.
 
 After stopping the app, run `docker compose -f infrastructure/docker/compose.yml down` from the repository root in the shell where you loaded the settings. The named volume keeps the database for the next run.
 
