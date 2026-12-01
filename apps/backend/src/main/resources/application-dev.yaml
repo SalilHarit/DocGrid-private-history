@@ -1,7 +1,16 @@
 spring:
-  autoconfigure:
-    # DG-004 supplies the local PostgreSQL connection.
-    exclude: org.springframework.boot.jdbc.autoconfigure.DataSourceAutoConfiguration
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:${DOCGRID_DB_PORT:55432}/docgrid?connectTimeout=5
+    username: docgrid
+    password: ${DOCGRID_DB_PASSWORD}
+    hikari:
+      connection-timeout: 5000
+      maximum-pool-size: 5
+  flyway:
+    default-schema: docgrid
+  jpa:
+    properties:
+      hibernate.default_schema: docgrid
   security:
     user:
       password: ${DOCGRID_DEV_PASSWORD}

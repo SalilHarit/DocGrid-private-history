@@ -21,7 +21,7 @@ NFR-01,T01 T04 T10,DG-007 DG-009 DG-017,Not tested,
 NFR-02,T05 T06 T07 T08,DG-010 DG-011 DG-013 DG-014,Not tested,
 NFR-03,T12,DG-020,Not tested,
 NFR-04,T12,DG-020,Not tested,
-NFR-05,T14,DG-001 DG-002 DG-003 DG-004 DG-005 DG-006,Partially verified,DG-001 CONTRIBUTING.md | DG-002 ADR-0002 | DG-003 Gradle clean build and scaffold smoke tests
+NFR-05,T14,DG-001 DG-002 DG-003 DG-004 DG-005 DG-006,Partially verified,DG-001 CONTRIBUTING.md | DG-002 ADR-0002 | DG-003 Gradle clean build | DG-004 local PostgreSQL health and Flyway smoke test
 NFR-06,T10,DG-017,Not tested,
 NFR-07,T13,DG-020,Not tested,
 NFR-08,T11,DG-018,Not tested,

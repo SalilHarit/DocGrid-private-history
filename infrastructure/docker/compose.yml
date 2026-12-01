@@ -1,0 +1,24 @@
+services:
+  postgres:
+    image: docker.io/library/postgres:17.12-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    environment:
+      POSTGRES_DB: docgrid
+      POSTGRES_USER: docgrid
+      POSTGRES_PASSWORD: ${DOCGRID_DB_PASSWORD:?Set DOCGRID_DB_PASSWORD in the local .env or environment}
+    command: ["postgres", "-c", "timezone=UTC"]
+    ports:
+      - "127.0.0.1:${DOCGRID_DB_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 128
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "docgrid", "-d", "docgrid"]
+      interval: 3s
+      timeout: 2s
+      retries: 10
+      start_period: 10s
+
+volumes:
+  pgdata:

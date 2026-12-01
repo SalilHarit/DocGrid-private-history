@@ -8,6 +8,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.ZoneId;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -18,7 +19,9 @@ import org.springframework.test.context.ActiveProfiles;
 import tools.jackson.databind.json.JsonMapper;
 
 @ActiveProfiles("test")
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        useMainMethod = SpringBootTest.UseMainMethod.ALWAYS)
 class DocGridApplicationTests {
 
     private final int port;
@@ -48,6 +51,11 @@ class DocGridApplicationTests {
     @Test
     void startsWithoutConnectingToADevelopmentDatabase() {
         assertThat(context.getBeansOfType(DataSource.class)).isEmpty();
+    }
+
+    @Test
+    void usesUtcAtStartup() {
+        assertThat(ZoneId.systemDefault()).isEqualTo(ZoneId.of("UTC"));
     }
 
     private HttpResponse<String> get(String path) throws IOException, InterruptedException {
