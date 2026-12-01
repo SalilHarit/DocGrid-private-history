@@ -27,7 +27,7 @@ cd apps/backend
 .\gradlew.bat --no-daemon clean build
 ```
 
-The build includes a Flyway migration test against fresh PostgreSQL started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Backend CI runs the same build on pull requests to `main` and pushes to `main`.
+The build includes a Flyway migration test against fresh PostgreSQL started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Backend CI runs the same build on pull requests to `main` and pushes to `main` or ticket branches.
 
 ## Run locally with PostgreSQL
 

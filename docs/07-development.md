@@ -10,7 +10,7 @@ Java: descriptive domain names, constructor injection, immutable DTO records whe
 API: version prefix, documented status codes, consistent problem details, stable pagination, additive compatible changes. SQL: constraints enforce invariants, indexes based on query plans, migration review and clean DB test. Security: authorization at resource layer, secrets never committed. Tests: Arrange-Act-Assert, meaningful names, deterministic fixtures, test failures and concurrency. Formatting: choose formatter and enforce in CI. Dependencies: version catalog/BOM where useful, lock and review upgrades.
 
 ## Automation and delivery
-The [Backend CI workflow](../.github/workflows/backend-ci.yml) uses a clean checkout on Ubuntu, Java 21 and Gradle Wrapper validation. It builds and tests on pushes to `main` and pull requests targeting `main`. Failed builds upload available test reports. Add format/static checks and a dependency scan as tools are selected. Later delivery milestones cover immutable images, scanning before publishing, approved deployment, migration compatibility and rollback.
+The [Backend CI workflow](../.github/workflows/backend-ci.yml) uses a clean checkout on Ubuntu, Java 21 and Gradle Wrapper validation. It builds and tests on pushes to `main`, `feature/**`, and `fix/**`, and on pull requests targeting `main`. Failed builds upload available test reports. Add format/static checks and a dependency scan as tools are selected. Later delivery milestones cover immutable images, scanning before publishing, approved deployment, migration compatibility and rollback.
 
 ## Local workflow
 
