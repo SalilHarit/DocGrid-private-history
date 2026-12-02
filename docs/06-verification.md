@@ -16,6 +16,6 @@ Unit: pure rules, streaming hash, state transitions, processor selection, backof
 | T11 | FR-016/017 | Trace a failure, check probes, rollout and termination under workload |
 | T12 | NFR-03/04/10 | Fixed seeded corpus, warmup then 3 measured runs; 1/2/4/6 slots; report p95, errors, throughput and resources |
 | T13 | NFR-07 | Restore DB and objects to clean environment; sample and compare hashes; measure recovery time |
-| T14 | NFR-05/09 | Clean build, migration tests, module dependency verification |
+| T14 | NFR-05/09 | M01 verifies the wrapper, clean local build and PostgreSQL migration test from a clean checkout. M05 verifies module dependencies. |
 
-Release gate: all applicable acceptance tests pass; no unresolved critical/high security defects without explicit owner risk decision (critical blocks external exposure); reviewed migrations and rollback strategy; README and ADR updated. Unit coverage target is informational (suggest 80% for domain rules), not a substitute for behavior coverage. Record test ID, commit, environment, fixture version, commands, expected/observed result, artifact path and reviewer. No tests have yet been executed.
+Release gate: all applicable acceptance tests pass; no unresolved critical/high security defects without explicit owner risk decision (critical blocks external exposure); reviewed migrations and rollback strategy; README and ADR updated. Unit coverage target is informational (suggest 80% for domain rules), not a substitute for behavior coverage. Record test ID, commit, environment, fixture version, commands, expected/observed result, artifact path and reviewer in the pull request and traceability records.

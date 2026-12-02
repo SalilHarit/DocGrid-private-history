@@ -3,7 +3,7 @@ DG-001,M01,Repository and docs,P0,,NFR-05,README and contribution workflow commi
 DG-002,M01,Verify toolchain and pin versions,P0,DG-001,NFR-05,Version outputs and ADR recorded,Done
 DG-003,M01,Initialize Boot application and profiles,P0,DG-002,NFR-05,Wrapper clean build passes,Done
 DG-004,M01,Compose database and Flyway baseline,P0,DG-003,NFR-05,DB health and migration smoke test,Done
-DG-005,M01,Testcontainers and CI,P0,DG-004,NFR-05,Clean CI test with real DB,In review
+DG-005,M01,Testcontainers and local verification,P0,DG-004,NFR-05,Clean local build with real DB,In review
 DG-006,M01,Owner walkthrough and gate,P0,DG-005,NFR-05,Owner explains setup and approves M02,Not started
 DG-007,M02,Upload and private storage,P0,DG-006,FR-001 FR-002,T01 T03,Not started
 DG-008,M02,Ownership and metadata queries,P0,DG-007,FR-003 FR-004,T02,Not started

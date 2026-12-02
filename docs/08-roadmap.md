@@ -3,7 +3,7 @@
 
 | Milestone | Deliverable / exit gate |
 |---|---|
-| M01 | Repository, pinned toolchain, clean build, PostgreSQL migration smoke test, CI, documented setup |
+| M01 | Repository, pinned toolchain, clean local build, PostgreSQL migration smoke test, documented setup |
 | M02 | Authenticated upload/list/download; checksum and failure/ownership tests T01–03 |
 | M03 | Synchronous bounded text extraction; T04; baseline timing |
 | M04 | Durable SQL jobs, idempotency, leasing, cancellation; T05–06 |
@@ -17,4 +17,4 @@
 | M12 | Benchmarks, failure experiments, restore drill, runbooks and portfolio evidence; T12–14 |
 
 ## Sprint 1 (M01 only)
-Goal: repeatable foundation, no business feature. DG-001 create repository with docs, branch rules and README; DG-002 verify and pin environment; DG-003 initialize Spring Boot and dev/test profiles; DG-004 Compose PostgreSQL, Flyway baseline and health; DG-005 Testcontainers smoke and CI; DG-006 owner walkthrough and gate review. Proposed 12–18 hours. Do not create document tables until M02 design review. Definition of ready: acceptance criteria clear, dependencies available, owner understands exercise. Definition of done: reviewed code, applicable tests passing, documentation and traceability updated, no undisclosed blockers. Record remaining issues and obtain owner approval before next milestone.
+Goal: repeatable foundation, no business feature. DG-001 creates the repository and branch workflow. DG-002 verifies and pins the toolchain. DG-003 scaffolds Spring Boot and the dev and test profiles. DG-004 adds Compose PostgreSQL, Flyway and health checks. DG-005 adds the Testcontainers smoke test and verifies the build from a clean local checkout. DG-006 is the owner walkthrough and M02 approval. The proposed effort is 12–18 hours. Document tables follow the M02 design review. A ticket is ready when acceptance criteria are clear, dependencies are available and the owner understands the exercise. Completion requires reviewed code, passing applicable tests, updated documentation and traceability, and recorded blockers.
