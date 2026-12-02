@@ -37,32 +37,35 @@ if (-not (Test-Path infrastructure/docker/.env)) {
 }
 ```
 
-Set `DOCGRID_DB_PASSWORD` in `infrastructure/docker/.env` to a strong local password. Keep the same value while using the existing development volume. The file is ignored by Git. Load the settings and start PostgreSQL from the repository root.
+Fill in the three password settings in `infrastructure/docker/.env` with distinct local values. A fresh `[guid]::NewGuid().ToString('N')` works for each value. If you already have a development volume, keep its original `DOCGRID_DB_PASSWORD` and add the migration and runtime settings. Git ignores this file.
 
 ```powershell
-$settings = Get-Content -Raw infrastructure/docker/.env | ConvertFrom-StringData
-$env:DOCGRID_DB_PASSWORD = $settings.DOCGRID_DB_PASSWORD
-$env:DOCGRID_DB_PORT = $settings.DOCGRID_DB_PORT
-docker compose -f infrastructure/docker/compose.yml up -d --wait --wait-timeout 60
+$compose = @('compose', '--env-file', 'infrastructure/docker/.env', '-f', 'infrastructure/docker/compose.yml')
+docker @compose up -d --wait --wait-timeout 60 postgres
+docker @compose run --rm db-init
 ```
 
 Compose uses PostgreSQL 17.12 pinned by image digest. It publishes the database on `127.0.0.1:55432` by default and saves data in a named volume. If you change `DOCGRID_DB_PORT`, use the same value for Compose and the app.
 
-Start the `dev` profile in the same shell.
+After `db-init` succeeds, load the migration and runtime credentials and start the `dev` profile. The bootstrap password stays in the Compose settings.
 
 ```powershell
+$settings = Get-Content -Raw infrastructure/docker/.env | ConvertFrom-StringData
+$env:DOCGRID_DB_PORT = $settings.DOCGRID_DB_PORT
+$env:DOCGRID_DB_MIGRATION_PASSWORD = $settings.DOCGRID_DB_MIGRATION_PASSWORD
+$env:DOCGRID_DB_RUNTIME_PASSWORD = $settings.DOCGRID_DB_RUNTIME_PASSWORD
 cd apps/backend
 $env:DOCGRID_DEV_PASSWORD = [guid]::NewGuid().ToString('N')
 try {
     .\gradlew.bat bootRun --args='--spring.profiles.active=dev'
 } finally {
-    Remove-Item Env:DOCGRID_DEV_PASSWORD
+    Remove-Item Env:DOCGRID_DEV_PASSWORD, Env:DOCGRID_DB_MIGRATION_PASSWORD, Env:DOCGRID_DB_RUNTIME_PASSWORD
 }
 ```
 
-On startup, Flyway applies the baseline in the `docgrid` schema, then Hibernate validates the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health` and look for `"status":"UP"`. The scaffold tests run independently of the dev database.
+On startup, Flyway connects as `docgrid_migrator` to apply migrations, and Hibernate connects as `docgrid_app` to validate the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health` and look for `"status":"UP"`. The scaffold tests run independently of the dev database.
 
-After stopping the app, run `docker compose -f infrastructure/docker/compose.yml down` from the repository root in the shell where you loaded the settings. The named volume keeps the database for the next run.
+After stopping the app, return to the repository root and run `docker @compose down` in the same shell. The named volume keeps the database for the next run.
 
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.

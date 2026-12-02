@@ -1,12 +1,15 @@
 spring:
   datasource:
     url: jdbc:postgresql://127.0.0.1:${DOCGRID_DB_PORT:55432}/docgrid?connectTimeout=5
-    username: docgrid
-    password: ${DOCGRID_DB_PASSWORD}
+    username: docgrid_app
+    password: ${DOCGRID_DB_RUNTIME_PASSWORD}
     hikari:
       connection-timeout: 5000
       maximum-pool-size: 5
   flyway:
+    url: ${spring.datasource.url}
+    user: docgrid_migrator
+    password: ${DOCGRID_DB_MIGRATION_PASSWORD}
     default-schema: docgrid
   jpa:
     properties:

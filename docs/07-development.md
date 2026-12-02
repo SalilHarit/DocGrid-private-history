@@ -15,3 +15,5 @@ M01 CI on push/PR: checkout, JDK 21, wrapper validation, build/test, upload repo
 ## Local workflow
 
 Build the scaffold from `apps/backend` with `./gradlew --no-daemon clean build` (Windows: `.\gradlew.bat --no-daemon clean build`). See the [README](../README.md#run-locally-with-postgresql) for the PostgreSQL Compose workflow, dev startup and health check. The Compose image is pinned by digest and the app validates the schema after Flyway applies migrations. DG-005 adds a separate integration test with an ephemeral database.
+
+The one-shot Compose bootstrap provisions two non-superuser roles and transfers the schema and Flyway history table on existing M01 volumes. Flyway owns the schema through `docgrid_migrator`. The runtime datasource uses `docgrid_app`, which initially has schema usage only. Future domain migrations grant the runtime role only the table operations each feature needs. Both non-superuser credentials are available to the local dev app because it runs Flyway on startup.

@@ -3,8 +3,8 @@ Unit: pure rules, streaming hash, state transitions, processor selection, backof
 
 | Test ID | Requirement | Procedure and expected result |
 |---|---|---|
-| T01 | FR-001/002 | Upload valid PDF; check 201, checksum and bytes; reject malformed/oversized/non-PDF, no visible rows |
-| T02 | FR-003/004 | Two users, duplicate upload, deterministic list; correct digest and denial of foreign IDs |
+| T01 | FR-001/002 | Verify a valid upload returns 201 with the correct digest and bytes. Reject malformed, oversized and non-PDF files without visible rows. Verify persistence rejects an invalid digest or byte count and a second reference to the same stored object. |
+| T02 | FR-003/004 | With two owners, verify deterministic lists, denial of foreign IDs and current-version selection scoped to the requested document. Verify duplicates get distinct IDs and matching digests. Exercise the approved duplicate disclosure rule for two owners in the same workspace. |
 | T03 | FR-002 | Inject storage failure and DB failure; no visible incomplete document; reconcile orphan after grace |
 | T04 | FR-005 | Native/scanned/corrupt fixture; expected text/OCR_REQUIRED/error; bound output |
 | T05 | FR-006/007 | Restart after 202; same idempotency key/payload returns original, different payload 409 |
@@ -18,4 +18,4 @@ Unit: pure rules, streaming hash, state transitions, processor selection, backof
 | T13 | NFR-07 | Restore DB and objects to clean environment; sample and compare hashes; measure recovery time |
 | T14 | NFR-05/09 | Clean build, migration tests, module dependency verification |
 
-Release gate: all applicable acceptance tests pass; no unresolved critical/high security defects without explicit owner risk decision (critical blocks external exposure); reviewed migrations and rollback strategy; README and ADR updated. Unit coverage target is informational (suggest 80% for domain rules), not a substitute for behavior coverage. Record test ID, commit, environment, fixture version, commands, expected/observed result, artifact path and reviewer. No tests have yet been executed.
+Release gate: all applicable acceptance tests pass; no unresolved critical/high security defects without explicit owner risk decision (critical blocks external exposure); reviewed migrations and rollback strategy; README and ADR updated. Unit coverage target is informational (suggest 80% for domain rules), not a substitute for behavior coverage. Record test ID, commit, environment, fixture version, commands, expected/observed result, artifact path and reviewer in the pull request and traceability records.
