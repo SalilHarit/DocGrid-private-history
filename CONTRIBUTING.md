@@ -15,3 +15,20 @@ The owner pre-approves private DocGrid pull requests that meet all of the follow
 - All applicable checks pass for the exact PR head. A missing, skipped or failed applicable check leaves approval pending, including CI that was expected to run but failed to start.
 
 Record the head commit and verification commands or results on the PR as **Pre-approved under the standing policy**. Re-evaluate after any new commit. This record describes the owner's standing authorization. A formal GitHub review follows GitHub's reviewer rules, and merging still requires merge authorization.
+
+## Review notes
+
+Keep one review note per ticket and link it from the issue or pull request. Use the issue or PR itself for short notes. Link to existing design documents, contracts, ADRs and test evidence when they already contain the detail.
+
+| Checkpoint | What readers should be able to review |
+|---|---|
+| Scope | The problem, ticket and requirement IDs, acceptance criteria and open questions. |
+| Design | The proposed change, the alternatives considered and why one was selected. Use a component, data-flow or sequence diagram when it clarifies a boundary or failure path. |
+| Implementation and verification | What changed, how to reproduce the checks, the exact commit and observed results. Distinguish passing, failing and unrun checks. |
+| Review and decision | Specific feedback requested, decisions made, unresolved issues and the next milestone gate if applicable. |
+
+### Outside feedback
+
+For material approved for public release, prepare a standalone note with enough context for someone outside the project. State what is implemented and what is proposed. Share only the approved scope and review the final text, diagrams, links and attachments for private code, data, credentials or internal details.
+
+End each public note with one or two concrete review questions and link to the [public DocGrid Issues](https://github.com/SalilHarit/DocGrid/issues) for feedback. Record actionable feedback and the resulting decision in the ticket's review note. Apply changes to scope, contracts or architecture through the project's existing review process.
