@@ -20,7 +20,7 @@ Proposed, not implemented.
 | Table | Key fields / constraints |
 |---|---|
 | document | id UUID PK, workspace_id, owner_id, title, created_at required. Index workspace/owner/created_at/id for owner-scoped lists. |
-| document_version | id UUID PK, document_id FK NOT NULL, version_no NOT NULL and positive, object_id FK NOT NULL UNIQUE, media_type required, page_count nullable. Unique document_id/version_no. |
+| document_version | id UUID PK, document_id FK NOT NULL, version_no NOT NULL and positive, object_id FK NOT NULL UNIQUE, media_type required, page_count nullable, duplicate_detected_at_upload boolean NOT NULL. Unique document_id/version_no. |
 | stored_object | id UUID PK, storage_key NOT NULL UNIQUE, sha256 bytea NOT NULL with exactly 32 bytes, size_bytes bigint NOT NULL and positive, created_at required. Digest index is non-unique. |
 | processing_job | id UUID PK, version_id, owner_id, type, processor_version, state, attempt_count, max_attempts, next_run_at, lease_until, lease_token, progress_done/total, result_key, error_code, version; index state/next_run_at |
 | job_attempt | id UUID PK, job_id FK, attempt_no, worker_id, started_at, ended_at, outcome; unique job/attempt_no |
@@ -31,7 +31,7 @@ Proposed, not implemented.
 
 Stage 1 uses document, version and object tables plus minimum identity and audit support. Resolve the current version by selecting the highest version number for the authorized document ID. The version FK and version number uniqueness enforce membership and ordering. Map the digest to 64 lowercase hexadecimal characters in API responses. Keep shared migrations forward-only and use `timestamptz` for timestamps and integer types for exact sizes and counts.
 
-Apply the workspace predicate through the document and version relationship for duplicate checks. Resolve duplicate disclosure in M02 design review. A workspace-wide flag satisfies FR-004 as written but reveals that another owner may have uploaded identical bytes. An owner-scoped flag preserves that information boundary and would require revising FR-004. Once the scope is approved, record the match result for the uploaded version so later list and detail responses can return the same upload-time flag.
+Apply the workspace predicate through the document and version relationship for duplicate checks. Check for an existing committed match before inserting the new version, then store the result on that version. A match can come from any owner in the same workspace. Upload, list and detail responses expose only the saved boolean from the returned version. List, detail and download still enforce document ownership.
 
 ## Upload sequence and consistency
 1. Authenticate and validate request limits. Stream to unique staging file while hashing/counting; validate PDF with bounded parser. Never trust filename or store under user-controlled path.

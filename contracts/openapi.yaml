@@ -243,7 +243,8 @@ components:
           format: date-time
         duplicateDetected:
           type: boolean
-          description: Whether matching bytes were detected when this version was uploaded.
+          description: Whether identical bytes were already committed in the same workspace when this version was uploaded, including uploads by another owner. This stored flag reveals no matching owner, document ID or version ID.
+          example: true
       required:
       - id
       - versionId
