@@ -26,7 +26,7 @@ Start Docker Desktop with Linux containers. From a clean checkout, run the M01 v
 .\scripts\verify-backend.ps1
 ```
 
-The script verifies the Gradle Wrapper JAR and runs the full build, including Flyway against a fresh PostgreSQL database started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Record the commit and local result on the pull request. Hosted CI is deferred.
+The script verifies the Gradle Wrapper JAR and runs the full build, including Flyway against a fresh PostgreSQL database started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Record the commit and local result on the pull request. Hosted CI is deferred. [Architecture and review procedure](docs/06-verification.md#m01-local-verification)
 
 ## Run locally with PostgreSQL
 
