@@ -1,0 +1,15 @@
+name: Actions startup probe
+
+on:
+  push:
+    branches:
+      - fix/DG-005-actions-probe
+
+permissions: {}
+
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: echo "GitHub Actions started"
