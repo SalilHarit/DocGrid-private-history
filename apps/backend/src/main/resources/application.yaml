@@ -10,7 +10,11 @@ management:
 spring:
   application:
     name: docgrid
+  flyway:
+    default-schema: docgrid
   jpa:
     open-in-view: false
     hibernate:
       ddl-auto: validate
+    properties:
+      hibernate.default_schema: docgrid

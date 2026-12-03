@@ -10,10 +10,6 @@ spring:
     url: ${spring.datasource.url}
     user: docgrid_migrator
     password: ${DOCGRID_DB_MIGRATION_PASSWORD}
-    default-schema: docgrid
-  jpa:
-    properties:
-      hibernate.default_schema: docgrid
   security:
     user:
       password: ${DOCGRID_DEV_PASSWORD}

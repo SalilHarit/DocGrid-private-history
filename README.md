@@ -14,18 +14,19 @@ DocGrid is a self-hosted PDF processing and search project for learning Java bac
 8. `planning/backlog.csv`, `planning/traceability.csv`, `docs/08-roadmap.md` — execution.
 9. `docs/adr/0001-baseline.md`, `docs/09-operations.md`, `docs/10-learning.md` — decisions, runbooks and learning.
 
-M01 covers repository setup, toolchain verification, the backend scaffold, and database and CI checks. Kafka, Kubernetes, distributed services, and frontend polish require milestone approval. All thresholds are proposed lab targets. The SRS controls scope and the API contract follows the SRS. Resolve conflicts through a reviewed change.
+M01 covers repository setup, toolchain verification, the backend scaffold, and local database and build checks. Kafka, Kubernetes, distributed services, and frontend polish require milestone approval. All thresholds are proposed lab targets. The SRS controls scope and the API contract follows the SRS. Resolve conflicts through a reviewed change.
 
 ## M01 toolchain
 
 Use JDK 21 (verified with Temurin 21.0.10+7), Spring Boot 4.2.0 and the checked-in Gradle 9.9.3 Wrapper. The Wrapper checks the distribution SHA-256 on download. See [ADR-0002](docs/adr/0002-m01-toolchain.md) for the toolchain decision.
 
-From the repository root in PowerShell, build and test the scaffold.
+Start Docker Desktop with Linux containers. From a clean checkout, run the M01 verification from the repository root in PowerShell.
 
 ```powershell
-cd apps/backend
-.\gradlew.bat --no-daemon clean build
+.\scripts\verify-backend.ps1
 ```
+
+The script verifies the Gradle Wrapper JAR and runs the full build, including Flyway against a fresh PostgreSQL database started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Record the commit and local result on the pull request. Hosted CI is deferred. [Architecture and review procedure](docs/06-verification.md#m01-local-verification)
 
 ## Run locally with PostgreSQL
 
