@@ -13,4 +13,6 @@ Assets: originals, extracted text, credentials, metadata, job state, audit recor
 | Supply chain | Lock versions, scan dependencies/images, document remediation | CI report |
 | Data loss | Paired DB/object backups, restore verification, restricted deletion | Restore drill |
 
+FR-004 permits a boolean that can reveal that another owner in the same workspace previously uploaded identical bytes. The lookup stays within the authenticated workspace, and the API never returns the matching owner, document ID or version ID. Ownership checks still apply to every document response and download.
+
 Stage 1 local authentication may use a Spring Security dev-only in-memory adapter with two test users and externally supplied passwords; bind to loopback, disable in non-dev profile. Never deploy with development credentials. Stage 4/9 use OIDC provider and validate issuer, audience, expiry; enforce authorization within services even behind gateway. Worker credentials must not allow cross-workspace arbitrary reads. Record audit actor, action, resource, time, outcome, correlation ID; do not record PDF text, credentials or bearer tokens. No public internet exposure until review of authentication, TLS, isolated parsing, abuse limits, backup and incident readiness. This is a preliminary threat model, not a compliance certification.

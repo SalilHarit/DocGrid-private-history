@@ -4,7 +4,7 @@ Create issue from backlog ID; branch `feature/DG-xxx-short-name` or `fix/DG-xxx-
 
 ## Main branch
 
-Open pull requests from ticket branches into `main`. Apply this rule manually while GitHub branch protection is unavailable on the private repository. For documentation-only changes before CI is available, include the local check results in the pull request. Require passing CI once DG-005 makes it available.
+Open pull requests from ticket branches into `main`. Apply this rule manually while GitHub branch protection is unavailable on the private repository. For M01 backend changes, run `scripts/verify-backend.ps1` from a clean checkout of the PR head and record the commit and result on the pull request. For documentation-only changes, record the applicable local checks.
 
 ## Standing PR pre-approval
 

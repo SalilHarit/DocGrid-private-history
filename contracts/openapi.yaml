@@ -63,7 +63,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '422':
-          description: Malformed document or extraction policy exceeded
+          description: Malformed PDF
           content:
             application/problem+json:
               schema:
@@ -237,12 +237,14 @@ components:
         sizeBytes:
           type: integer
           format: int64
-          minimum: 0
+          minimum: 1
         createdAt:
           type: string
           format: date-time
         duplicateDetected:
           type: boolean
+          description: Whether identical bytes were already committed in the same workspace when this version was uploaded, including uploads by another owner. This stored flag reveals no matching owner, document ID or version ID.
+          example: true
       required:
       - id
       - versionId
@@ -258,13 +260,18 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Document'
-        page: &id004
+        page:
           type: integer
           minimum: 0
-        size: *id004
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+          description: Requested page size, including the default when the request omits it.
         totalElements:
           type: integer
           format: int64
+          minimum: 0
       required:
       - items
       - page

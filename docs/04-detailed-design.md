@@ -19,9 +19,9 @@ Proposed, not implemented.
 ## Data model (logical)
 | Table | Key fields / constraints |
 |---|---|
-| document | id UUID PK, workspace_id, owner_id, title, created_at, current_version_id; index workspace/owner/created_at/id |
-| document_version | id UUID PK, document_id FK, version_no, object_id FK, media_type, page_count nullable; unique document/version_no |
-| stored_object | id UUID PK, storage_key unique, sha256, size_bytes >=0, created_at; index workspace/digest if workspace stored here |
+| document | id UUID PK, workspace_id, owner_id, title, created_at required. Index workspace/owner/created_at/id for owner-scoped lists. |
+| document_version | id UUID PK, document_id FK NOT NULL, version_no NOT NULL and positive, object_id FK NOT NULL UNIQUE, media_type required, page_count nullable, duplicate_detected_at_upload boolean NOT NULL. Unique document_id/version_no. |
+| stored_object | id UUID PK, storage_key NOT NULL UNIQUE, sha256 bytea NOT NULL with exactly 32 bytes, size_bytes bigint NOT NULL and positive, created_at required. Digest index is non-unique. |
 | processing_job | id UUID PK, version_id, owner_id, type, processor_version, state, attempt_count, max_attempts, next_run_at, lease_until, lease_token, progress_done/total, result_key, error_code, version; index state/next_run_at |
 | job_attempt | id UUID PK, job_id FK, attempt_no, worker_id, started_at, ended_at, outcome; unique job/attempt_no |
 | idempotency_record | workspace_id, actor_id, operation, key, request_hash, job_id; composite unique scope/key |
@@ -29,7 +29,9 @@ Proposed, not implemented.
 | inbox_event | consumer_name, event_id composite PK, processed_at |
 | audit_event | id PK, actor_id, action, resource_id, outcome, occurred_at, correlation_id |
 
-Stage 1 uses document/version/object only plus minimum identity/audit support; do not create future tables prematurely. Resolve current-version FK insertion using nullable field then set in transaction or derive version. All migrations forward-only after shared release; timestamps timestamptz; never use floating point for exact size/count.
+Stage 1 uses document, version and object tables plus minimum identity and audit support. Resolve the current version by selecting the highest version number for the authorized document ID. The version FK and version number uniqueness enforce membership and ordering. Map the digest to 64 lowercase hexadecimal characters in API responses. Keep shared migrations forward-only and use `timestamptz` for timestamps and integer types for exact sizes and counts.
+
+Apply the workspace predicate through the document and version relationship for duplicate checks. Check for an existing committed match before inserting the new version, then store the result on that version. A match can come from any owner in the same workspace. Upload, list and detail responses expose only the saved boolean from the returned version. List, detail and download still enforce document ownership.
 
 ## Upload sequence and consistency
 1. Authenticate and validate request limits. Stream to unique staging file while hashing/counting; validate PDF with bounded parser. Never trust filename or store under user-controlled path.

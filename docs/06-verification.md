@@ -3,8 +3,8 @@ Unit: pure rules, streaming hash, state transitions, processor selection, backof
 
 | Test ID | Requirement | Procedure and expected result |
 |---|---|---|
-| T01 | FR-001/002 | Upload valid PDF; check 201, checksum and bytes; reject malformed/oversized/non-PDF, no visible rows |
-| T02 | FR-003/004 | Two users, duplicate upload, deterministic list; correct digest and denial of foreign IDs |
+| T01 | FR-001/002 | Verify a valid upload returns 201 with the correct digest and bytes. Reject malformed, oversized and non-PDF files without visible rows. Verify persistence rejects an invalid digest or byte count and a second reference to the same stored object. |
+| T02 | FR-003/004 | Verify deterministic lists, denial of foreign IDs and document-scoped version selection. Upload identical bytes sequentially as two owners in one workspace. Verify distinct IDs, matching digests, a true flag for the second upload and the same flag on its list and detail responses. Verify the response omits the other owner's identity and matching IDs, and verify that a match confined to another workspace leaves the flag false. |
 | T03 | FR-002 | Inject storage failure and DB failure; no visible incomplete document; reconcile orphan after grace |
 | T04 | FR-005 | Native/scanned/corrupt fixture; expected text/OCR_REQUIRED/error; bound output |
 | T05 | FR-006/007 | Restart after 202; same idempotency key/payload returns original, different payload 409 |
@@ -16,6 +16,86 @@ Unit: pure rules, streaming hash, state transitions, processor selection, backof
 | T11 | FR-016/017 | Trace a failure, check probes, rollout and termination under workload |
 | T12 | NFR-03/04/10 | Fixed seeded corpus, warmup then 3 measured runs; 1/2/4/6 slots; report p95, errors, throughput and resources |
 | T13 | NFR-07 | Restore DB and objects to clean environment; sample and compare hashes; measure recovery time |
-| T14 | NFR-05/09 | Clean build, migration tests, module dependency verification |
+| T14 | NFR-05/09 | M01 verifies the wrapper, clean local build and PostgreSQL migration test from a clean checkout. M05 verifies module dependencies. |
 
-Release gate: all applicable acceptance tests pass; no unresolved critical/high security defects without explicit owner risk decision (critical blocks external exposure); reviewed migrations and rollback strategy; README and ADR updated. Unit coverage target is informational (suggest 80% for domain rules), not a substitute for behavior coverage. Record test ID, commit, environment, fixture version, commands, expected/observed result, artifact path and reviewer. No tests have yet been executed.
+Release gate: all applicable acceptance tests pass; no unresolved critical/high security defects without explicit owner risk decision (critical blocks external exposure); reviewed migrations and rollback strategy; README and ADR updated. Unit coverage target is informational (suggest 80% for domain rules), not a substitute for behavior coverage. Record test ID, commit, environment, fixture version, commands, expected/observed result, artifact path and reviewer in the pull request and traceability records.
+
+## M01 local verification
+
+DG-005 covers the clean build and PostgreSQL migration portion of T14 for NFR-05. The reviewer runs verification on a Windows machine with JDK 21 and a reachable Docker Linux engine. GitHub stores the PR, commit and recorded result.
+
+### Components and database isolation
+
+```mermaid
+flowchart LR
+    GitHub["Private GitHub PR"]
+    subgraph Local["Windows developer machine"]
+        Verify["PowerShell verifier"]
+        Gradle["Pinned Gradle Wrapper"]
+        Scaffold["Scaffold tests<br/>Loopback HTTP and UTC"]
+        Migration["Spring Boot migration test<br/>test-postgres profile"]
+        Docker["Docker Desktop<br/>Linux engine"]
+        TestDb["Disposable PostgreSQL 17.12<br/>docgrid_test"]
+        Reports["Gradle test reports"]
+        Verify -->|"Clean build"| Gradle
+        Gradle --> Scaffold
+        Gradle --> Migration
+        Migration -->|"Testcontainers lifecycle"| Docker
+        Docker -->|"Pinned image digest"| TestDb
+        Migration -->|"Container-specific JDBC connection"| TestDb
+        Gradle --> Reports
+    end
+    GitHub -->|"Check out the PR head"| Verify
+    Reports -->|"Reviewer records commit and result"| GitHub
+```
+
+The migration test uses Spring Boot's `@ServiceConnection` to connect to its own container. It runs without a web server and uses the `test-postgres` profile. The separate scaffold tests start a loopback HTTP server and check health, anonymous access, UTC and the absence of a datasource.
+
+### Execution and failure paths
+
+```mermaid
+sequenceDiagram
+    actor Reviewer
+    participant Verify as PowerShell verifier
+    participant Gradle as Gradle Wrapper
+    participant Test as Spring Boot and Testcontainers
+    participant DB as Disposable PostgreSQL
+
+    Reviewer->>Verify: Run from the PR checkout
+    Verify->>Verify: Check clean Git tree, wrapper SHA-256 and Docker engine
+    alt A preflight check fails
+        Verify-->>Reviewer: Stop before Gradle starts
+    else Preflight passes
+        Verify->>Gradle: Run clean build for this commit
+        Gradle->>Test: Run the PostgreSQL migration test
+        Test->>DB: Start container and connect via ServiceConnection
+        Test->>DB: Apply Flyway V1 during context startup
+        Test->>DB: Check test database, V1 history and schema comment
+        Test->>DB: Run Flyway again and assert zero migrations
+        Test-->>Gradle: Report test result and stop container at context shutdown
+        Gradle-->>Verify: Return build exit status
+        alt Build passes
+            Verify-->>Reviewer: Report success for the commit
+        else Build fails
+            Verify-->>Reviewer: Report failure and show the local report path
+        end
+    end
+```
+
+### Reproduce the checks
+
+From the root of a clean checkout of the PR head, with Docker Desktop running Linux containers, run:
+
+```powershell
+.\scripts\verify-backend.ps1
+```
+
+| Check | Expected result |
+|---|---|
+| Clean checkout, expected wrapper and reachable Docker | Four scaffold tests and one PostgreSQL migration test pass. The final line names the verified commit. |
+| Uncommitted change in a scratch checkout | The verifier stops before Gradle starts. |
+| Wrapper JAR checksum differs from the pin | The verifier rejects the JAR before executing it. |
+| Docker has no reachable Linux engine | The verifier stops before the build. |
+| A Gradle test fails | The verifier reports a build failure. When Gradle produces test reports, they are in `apps/backend/build/reports/tests/` and `apps/backend/build/test-results/test/`. |
+
+Record the commit, Windows/JDK/Docker versions, test counts, and report location in the PR. Local verification supplies the M01 build and migration evidence. It leaves the owner walkthrough and milestone approval to DG-006.
