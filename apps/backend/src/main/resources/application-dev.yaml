@@ -6,11 +6,6 @@ spring:
     hikari:
       connection-timeout: 5000
       maximum-pool-size: 5
-  flyway:
-    default-schema: docgrid
-  jpa:
-    properties:
-      hibernate.default_schema: docgrid
   security:
     user:
       password: ${DOCGRID_DEV_PASSWORD}
