@@ -15,3 +15,5 @@ M01 uses a clean local checkout with Java 21 and Docker for backend verification
 ## Local workflow
 
 For work in progress, build from `apps/backend` with `./gradlew --no-daemon clean build` (Windows: `.\gradlew.bat --no-daemon clean build`). Use a Docker-capable host for the Testcontainers migration test. When updating PostgreSQL, update the image digest in both Compose and `PostgreSqlMigrationTests`. See the [README](../README.md#run-locally-with-postgresql) for the PostgreSQL Compose workflow, dev startup and health check.
+
+The one-shot Compose bootstrap provisions two non-superuser roles and transfers the schema and Flyway history table on existing M01 volumes. Flyway owns the schema through `docgrid_migrator`. The runtime datasource uses `docgrid_app`, which initially has schema usage only. Future domain migrations grant the runtime role only the table operations each feature needs. Both non-superuser credentials are available to the local dev app because it runs Flyway on startup.

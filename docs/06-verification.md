@@ -3,8 +3,8 @@ Unit: pure rules, streaming hash, state transitions, processor selection, backof
 
 | Test ID | Requirement | Procedure and expected result |
 |---|---|---|
-| T01 | FR-001/002 | Upload valid PDF; check 201, checksum and bytes; reject malformed/oversized/non-PDF, no visible rows |
-| T02 | FR-003/004 | Two users, duplicate upload, deterministic list; correct digest and denial of foreign IDs |
+| T01 | FR-001/002 | Verify a valid upload returns 201 with the correct digest and bytes. Reject malformed, oversized and non-PDF files without visible rows. Verify persistence rejects an invalid digest or byte count and a second reference to the same stored object. |
+| T02 | FR-003/004 | Verify deterministic lists, denial of foreign IDs and document-scoped version selection. Upload identical bytes sequentially as two owners in one workspace. Verify distinct IDs, matching digests, a true flag for the second upload and the same flag on its list and detail responses. Verify the response omits the other owner's identity and matching IDs, and verify that a match confined to another workspace leaves the flag false. |
 | T03 | FR-002 | Inject storage failure and DB failure; no visible incomplete document; reconcile orphan after grace |
 | T04 | FR-005 | Native/scanned/corrupt fixture; expected text/OCR_REQUIRED/error; bound output |
 | T05 | FR-006/007 | Restart after 202; same idempotency key/payload returns original, different payload 409 |
