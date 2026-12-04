@@ -28,6 +28,8 @@ Start Docker Desktop with Linux containers. From a clean checkout, run the M01 v
 
 The script verifies the Gradle Wrapper JAR and runs the full build, including Flyway against a fresh PostgreSQL database started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Record the commit and local result on the pull request. Hosted CI is deferred. [Architecture and review procedure](docs/06-verification.md#m01-local-verification)
 
+See the [M01 owner walkthrough](docs/m01-owner-walkthrough.md) for the verification results and M02 approval checklist.
+
 ## Run locally with PostgreSQL
 
 From the repository root in PowerShell, create the local database settings from the example.
