@@ -36,3 +36,31 @@ Verified 4 December 2026 on Windows with Temurin JDK 21.0.10+7, Gradle 9.9.3, Do
 | Start the verified backend JAR with the `dev` profile and query `/actuator/health` | Reported `UP`. Database inspection found one successful V1 entry. The runtime role had schema usage and lacked schema creation and Flyway history read privileges. |
 
 This evidence covers a fresh local database. T14 module boundary checks are scheduled for M05. M02 document acceptance tests and the owner decision remain pending.
+
+## Local health and metrics follow-up
+
+Stopping PostgreSQL in an isolated Compose run exposed a gap in the current setup. Aggregate health returned HTTP 503 while readiness still returned HTTP 200. The local metrics endpoint returned HTTP 404 even with authentication.
+
+The proposed `dev` settings below were tested with command-line overrides on the same backend build. The existing loopback bind and Spring Security settings apply.
+
+```yaml
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      group:
+        readiness:
+          include: readinessState,db
+```
+
+| Scenario | Result with the proposed settings |
+|---|---|
+| PostgreSQL is available | Readiness and liveness returned HTTP 200. |
+| PostgreSQL stops | Readiness returned HTTP 503 and liveness returned HTTP 200. |
+| Read Actuator metrics | HTTP 401 anonymously and HTTP 200 with dev credentials. The JVM memory metric, HTTP request timer and Hikari pool metrics were available. The pool maximum was five. |
+| Read PostgreSQL statistics | The runtime role could read connections, commits, cache hits, block reads, temporary bytes and deadlocks from `pg_stat_database` for `docgrid`. |
+
+For local diagnosis, use the application metrics and PostgreSQL's built-in statistics. Keep the existing resource limits until a representative workload shows a bottleneck. Metrics collection, history and alerting belong to the later observability milestone.
