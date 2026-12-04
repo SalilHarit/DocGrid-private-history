@@ -4,7 +4,18 @@
 
 **Decision pending · Owner walkthrough and approval to start M02**
 
-M01 delivers a Spring Boot scaffold, a local PostgreSQL setup, and a repeatable migration check. The owner walkthrough reviews how those pieces fit together and records whether to start M02. The implementation scope and gate are defined in the [milestone plan](08-roadmap.md).
+## What to review
+
+1. **Setup.** Can you tell which command runs the checks and which steps start the development app? The verifier runs against a disposable test database. The development app uses the Compose database with a named volume.
+2. **Evidence.** Check the [recorded results](#recorded-evidence) for the five passing tests, the `UP` health response, and one successful V1 migration. Confirm that Flyway applies migrations as `docgrid_migrator` and that the runtime role lacks schema creation and migration history read access.
+3. **Scope.** M01 is the Spring Boot and database foundation. M02 begins with DG-007, document upload and private storage. See the [milestone plan](08-roadmap.md).
+
+Use the recorded results for the review. The steps below let you reproduce them locally.
+
+## What to send back
+
+- **PR review.** Reply **approve PR #14** if the walkthrough and tracking updates are accurate, or name the change you want.
+- **Milestone decision.** Reply **approve M02** if the foundation is ready for DG-007, or **hold M02** with the blocker. Add one sentence in your own words explaining which database each local path uses. Record the decision on the DG-006 issue.
 
 ## Walk through the two local paths
 
@@ -25,9 +36,3 @@ Verified 4 December 2026 on Windows with Temurin JDK 21.0.10+7, Gradle 9.9.3, Do
 | Start the verified backend JAR with the `dev` profile and query `/actuator/health` | Reported `UP`. Database inspection found one successful V1 entry. The runtime role had schema usage and lacked schema creation and Flyway history read privileges. |
 
 This evidence covers a fresh local database. T14 module boundary checks are scheduled for M05. M02 document acceptance tests and the owner decision remain pending.
-
-## Owner review
-
-- Explain which database the verifier uses and which one the development app uses.
-- Identify the role that applies a migration and where you would start looking if the app failed to report health.
-- Record **approve M02** or **hold M02** on the DG-006 issue, with any blocker or follow-up. Approval records M01 completion and opens the M02 gate for DG-007.
