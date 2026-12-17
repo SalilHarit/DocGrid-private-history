@@ -107,6 +107,3 @@ curl.exe --fail --user user --output downloaded.pdf "$base/api/v1/documents/$id/
 ```
 
 To try owner isolation locally, set `DOCGRID_DEV_SECOND_USER` to a distinct username and `DOCGRID_DEV_SECOND_PASSWORD` to a separate password before starting the dev app. Both accounts use the same local workspace. Their lists and downloads are owner-scoped. Attempting to look up or download another owner's ID returns HTTP 404. See the [DG-008 review note](docs/dg008-document-access-review.md) for the scope and tests.
-
-## Copyright
-Copyright © 2026 SalilHarit. All rights reserved.
