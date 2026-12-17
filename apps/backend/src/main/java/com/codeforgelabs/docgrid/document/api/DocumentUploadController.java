@@ -1,7 +1,7 @@
 package com.codeforgelabs.docgrid.document.api;
 
+import com.codeforgelabs.docgrid.document.application.DocumentMetadata;
 import com.codeforgelabs.docgrid.document.application.DocumentUploadService;
-import com.codeforgelabs.docgrid.document.application.DocumentUploadService.UploadResult;
 import jakarta.servlet.MultipartConfigElement;
 import java.io.IOException;
 import java.net.URI;
@@ -36,13 +36,13 @@ class DocumentUploadController {
     }
 
     @PostMapping(path = "/api/v1/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    ResponseEntity<UploadResult> upload(@RequestPart("file") List<MultipartFile> files, Principal principal) {
+    ResponseEntity<DocumentMetadata> upload(@RequestPart("file") List<MultipartFile> files, Principal principal) {
         if (files.size() != 1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Supply exactly one PDF file");
         }
         MultipartFile file = files.getFirst();
         try (var input = file.getInputStream()) {
-            UploadResult result = uploads.upload(input, maxFileSize, file.getOriginalFilename(), principal.getName());
+            DocumentMetadata result = uploads.upload(input, maxFileSize, file.getOriginalFilename(), principal.getName());
             return ResponseEntity.created(URI.create("/api/v1/documents/" + result.id())).body(result);
         } catch (IOException failure) {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Upload could not complete");

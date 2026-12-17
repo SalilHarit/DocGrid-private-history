@@ -172,6 +172,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Document'
+        '400':
+          description: Invalid document ID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
           description: Authentication required
           content:
@@ -197,12 +203,18 @@ paths:
       - *id001
       responses:
         '200':
-          description: Original PDF
+          description: Original PDF streamed as a private attachment
           content:
             application/pdf:
               schema:
                 type: string
                 format: binary
+        '400':
+          description: Invalid document ID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
           description: Authentication required
           content:
