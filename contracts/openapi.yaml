@@ -40,7 +40,8 @@ paths:
       description: FR-001/002/004. One immutable original per upload. Default maximum
         50 MiB.
       parameters:
-      - name: X-CSRF-TOKEN
+      - &csrfHeader
+        name: X-CSRF-TOKEN
         in: header
         required: true
         description: Token from the dev CSRF endpoint for the same session.
@@ -238,6 +239,7 @@ paths:
       operationId: extractText
       parameters:
       - *id001
+      - *csrfHeader
       responses:
         '200':
           description: Bounded synchronous native text extraction (M03)
@@ -245,8 +247,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Extraction'
+        '400':
+          description: Invalid document ID
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '401':
           description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Missing or invalid CSRF token
           content:
             application/problem+json:
               schema:
@@ -333,6 +347,7 @@ components:
         documentId: *id002
         outcome:
           type: string
+          description: OCR_REQUIRED indicates that native extraction yielded no usable text.
           enum:
           - EXTRACTED
           - OCR_REQUIRED

@@ -25,6 +25,10 @@ spring:
 docgrid:
   storage:
     root: ${DOCGRID_STORAGE_ROOT:${user.home}/.docgrid/storage}
+  extraction:
+    max-pages: 100
+    max-text-bytes: 1048576
+    timeout-ms: 30000
 
 management:
   endpoints:

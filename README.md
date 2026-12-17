@@ -108,5 +108,15 @@ curl.exe --fail --user user --output downloaded.pdf "$base/api/v1/documents/$id/
 
 To try owner isolation locally, set `DOCGRID_DEV_SECOND_USER` to a distinct username and `DOCGRID_DEV_SECOND_PASSWORD` to a separate password before starting the dev app. Both accounts use the same local workspace. Their lists and downloads are owner-scoped. Attempting to look up or download another owner's ID returns HTTP 404. See the [DG-008 review note](docs/dg008-document-access-review.md) for the scope and tests.
 
+## Extract native text from a PDF
+
+Upload a trusted or synthetic PDF and assign its returned document ID to `$id`. Use the same dev credentials and replace the upload command inside the example's `try` block with this command. The preceding steps fetch the CSRF token and session cookie.
+
+```powershell
+curl.exe --fail-with-body --user user --cookie $cookies.FullName --header "$($token.headerName): $($token.token)" --request POST "$base/api/v1/documents/$id/extract-text"
+```
+
+The response contains `EXTRACTED` with native text or `OCR_REQUIRED` with empty text. A scan containing only images gets the second result. The local limits are 100 pages, 1 MiB of UTF-8 text, and a 30-second extraction deadline. See the [DG-009 review note](docs/dg009-text-extraction-review.md) for scope and verification.
+
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.

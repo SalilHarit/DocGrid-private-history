@@ -3,6 +3,7 @@ package com.codeforgelabs.docgrid.document.application;
 import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
 import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
 import java.io.IOException;
+import java.nio.file.Path;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.OffsetDateTime;
@@ -86,6 +87,16 @@ public class DocumentReadService {
         long size = version.metadata().sizeBytes();
         try {
             return new Download(storage.original(version.objectId(), version.storageKey(), size), size);
+        } catch (IOException failure) {
+            log.warn("Private original unavailable for object {}", version.objectId());
+            throw unavailable();
+        }
+    }
+
+    public Path originalPath(String username, UUID documentId) {
+        OwnedVersion version = findOwnedVersion(username, documentId);
+        try {
+            return storage.originalPath(version.objectId(), version.storageKey(), version.metadata().sizeBytes());
         } catch (IOException failure) {
             log.warn("Private original unavailable for object {}", version.objectId());
             throw unavailable();
