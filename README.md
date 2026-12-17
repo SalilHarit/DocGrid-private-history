@@ -28,7 +28,9 @@ Start Docker Desktop with Linux containers. From a clean checkout, run the M01 v
 
 The script verifies the Gradle Wrapper JAR and runs the full build, including Flyway against a fresh PostgreSQL database started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Record the commit and local result on the pull request. Hosted CI is deferred. [Architecture and review procedure](docs/06-verification.md#m01-local-verification)
 
-See the [M01 owner walkthrough](docs/m01-owner-walkthrough.md) for the verification results and M02 approval checklist.
+See the [M01 owner walkthrough](docs/m01-owner-walkthrough.md) for the verification results and M02 kickoff approval.
+
+The [DG-007 review note](docs/dg007-upload-review.md) describes the M02 upload schema, local size limits, and acceptance checks.
 
 ## Run locally with PostgreSQL
 
@@ -71,6 +73,27 @@ On startup, Flyway connects as `docgrid_migrator` to apply migrations, and Hiber
 The dev profile exposes metrics over loopback with Spring Security authentication. Run `curl.exe --fail --user user http://127.0.0.1:8080/actuator/metrics` and enter the dev password when prompted. The endpoint lists JVM, HTTP request and Hikari connection-pool meters. See [local verification](docs/06-verification.md#m01-local-verification) for the automated outage and recovery check.
 
 After stopping the app, return to the repository root and run `docker @compose down` in the same shell. The named volume keeps the database for the next run.
+
+## Upload a synthetic PDF locally
+
+The dev API uses HTTP Basic and a session CSRF token. The default private storage root is `.docgrid/storage` under your user directory. Set `DOCGRID_STORAGE_ROOT` before starting the app to use another private directory. On Windows, use a directory whose access controls restrict other users.
+
+With the dev app running, replace the fixture path with a synthetic PDF you own. Each `--user user` invocation prompts for the dev password. Use your configured username if you changed it.
+
+```powershell
+$base = 'http://127.0.0.1:8080'
+$cookies = New-TemporaryFile
+try {
+    $response = curl.exe --fail-with-body --silent --show-error --user user --cookie-jar $cookies.FullName "$base/api/v1/csrf"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not obtain an upload token' }
+    $token = $response | ConvertFrom-Json
+    curl.exe --fail-with-body --user user --cookie $cookies.FullName --header "$($token.headerName): $($token.token)" --form 'file=@synthetic.pdf' "$base/api/v1/documents"
+} finally {
+    Remove-Item -LiteralPath $cookies.FullName
+}
+```
+
+A successful request returns HTTP 201 with the document ID, checksum, size, and workspace duplicate flag. DG-008 covers listing and downloading originals.
 
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.

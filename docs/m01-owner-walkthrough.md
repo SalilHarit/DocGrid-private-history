@@ -2,7 +2,9 @@
 
 **DG-006 · NFR-05 · T14 (M01 portion)**
 
-**Decision pending · Owner walkthrough and approval to start M02**
+**Approved · M01 complete and M02 kickoff authorized**
+
+The owner approved M01 and the M02 kickoff in the project chat on 17 December 2026. [Milestone decision](https://github.com/SalilHarit/DocGrid-private-history/issues/13)
 
 ## What to review
 
@@ -11,11 +13,6 @@
 3. **Scope.** M01 is the Spring Boot and database foundation. M02 begins with DG-007, document upload and private storage. See the [milestone plan](08-roadmap.md).
 
 Use the recorded results for the review. The steps below let you reproduce them locally.
-
-## What to send back
-
-- **PR review.** Reply **approve PR #14** if the walkthrough and tracking updates are accurate, or name the change you want.
-- **Milestone decision.** Reply **approve M02** if the foundation is ready for DG-007, or **hold M02** with the blocker. Add one sentence in your own words explaining which database each local path uses. Record the decision on the DG-006 issue.
 
 ## Walk through the two local paths
 
@@ -35,7 +32,7 @@ Verified 4 December 2026 on Windows with Temurin JDK 21.0.10+7, Gradle 9.9.3, Do
 | Compose development smoke with `up -d --wait --wait-timeout 60 postgres` and `run --rm db-init` | PostgreSQL became healthy and the bootstrap completed. The check used a dedicated Compose project, loopback ports, generated credentials and a temporary in-memory database volume. |
 | Start the verified backend JAR with the `dev` profile and query `/actuator/health` | Reported `UP`. Database inspection found one successful V1 entry. The runtime role had schema usage and lacked schema creation and Flyway history read privileges. |
 
-This evidence covers a fresh local database. T14 module boundary checks are scheduled for M05. M02 document acceptance tests and the owner decision remain pending.
+This evidence covers a fresh local database. T14 module boundary checks are scheduled for M05. The M02 document acceptance tests follow DG-007 and DG-008.
 
 ## Local health and metrics follow-up
 
