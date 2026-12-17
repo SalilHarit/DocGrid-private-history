@@ -9,11 +9,43 @@ servers:
 security:
 - devBasic: []
 paths:
+  /api/v1/csrf:
+    get:
+      operationId: getDevCsrfToken
+      description: Get a dev session CSRF token. Reuse the session cookie and token for upload.
+      responses:
+        '200':
+          description: CSRF token and the header name to use
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [headerName, parameterName, token]
+                properties:
+                  headerName:
+                    type: string
+                  parameterName:
+                    type: string
+                  token:
+                    type: string
+        '401':
+          description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
   /api/v1/documents:
     post:
       operationId: uploadDocument
       description: FR-001/002/004. One immutable original per upload. Default maximum
         50 MiB.
+      parameters:
+      - name: X-CSRF-TOKEN
+        in: header
+        required: true
+        description: Token from the dev CSRF endpoint for the same session.
+        schema:
+          type: string
       requestBody:
         required: true
         content:
@@ -46,6 +78,12 @@ paths:
                 $ref: '#/components/schemas/Problem'
         '401':
           description: Authentication required
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
+        '403':
+          description: Missing or invalid CSRF token
           content:
             application/problem+json:
               schema:

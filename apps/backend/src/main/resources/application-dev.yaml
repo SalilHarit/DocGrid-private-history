@@ -1,4 +1,7 @@
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
   servlet:
     multipart:
       max-file-size: 50MB
@@ -18,6 +21,10 @@ spring:
   security:
     user:
       password: ${DOCGRID_DEV_PASSWORD}
+
+docgrid:
+  storage:
+    root: ${DOCGRID_STORAGE_ROOT:${user.home}/.docgrid/storage}
 
 management:
   endpoints:

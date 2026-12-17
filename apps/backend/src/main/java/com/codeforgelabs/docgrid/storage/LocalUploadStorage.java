@@ -1,0 +1,126 @@
+package com.codeforgelabs.docgrid.storage;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileAttribute;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+
+@Component
+@Profile("dev")
+public class LocalUploadStorage {
+    private static final Logger log = LoggerFactory.getLogger(LocalUploadStorage.class);
+    private static final int BUFFER_SIZE = 64 * 1024;
+    private static final String ORIGINAL_NAME = "original.pdf";
+
+    private final Path root;
+
+    public LocalUploadStorage(@Value("${docgrid.storage.root}") String root) {
+        this.root = Path.of(root).toAbsolutePath().normalize();
+    }
+
+    public StagedUpload stage(InputStream input, long maxBytes) throws IOException {
+        ensureRoot();
+        Path staged = Files.createTempFile(root, ".upload-", ".part", permissions("rw-------"));
+        MessageDigest digest = sha256();
+        long size = 0;
+        try {
+            try (var output = Files.newOutputStream(staged)) {
+                byte[] buffer = new byte[BUFFER_SIZE];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    size += read;
+                    if (size > maxBytes) {
+                        throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "PDF exceeds the file size limit");
+                    }
+                    digest.update(buffer, 0, read);
+                    output.write(buffer, 0, read);
+                }
+            }
+            return new StagedUpload(staged, size, digest.digest());
+        } catch (IOException | RuntimeException failure) {
+            delete(staged);
+            throw failure;
+        }
+    }
+
+    public String promote(StagedUpload staged, UUID objectId) throws IOException {
+        Path directory = root.resolve(objectId.toString());
+        Files.createDirectory(directory, permissions("rwx------"));
+        Path target = directory.resolve(ORIGINAL_NAME);
+        try {
+            Files.move(staged.path(), target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException failure) {
+            delete(target);
+            delete(directory);
+            throw failure;
+        }
+        return objectId + "/" + ORIGINAL_NAME;
+    }
+
+    public void discardOriginal(UUID objectId) {
+        Path directory = root.resolve(objectId.toString());
+        delete(directory.resolve(ORIGINAL_NAME));
+        delete(directory);
+    }
+
+    private void ensureRoot() throws IOException {
+        if (root.getParent() == null) {
+            throw new IOException("A dedicated upload storage directory is required");
+        }
+        for (Path current = root; current != null; current = current.getParent()) {
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
+                throw new IOException("Upload storage requires a real directory");
+            }
+        }
+        Files.createDirectories(root, permissions("rwx------"));
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw new FileAlreadyExistsException("Upload storage directory is unavailable");
+        }
+    }
+
+    private FileAttribute<?>[] permissions(String mode) {
+        if (root.getFileSystem().supportedFileAttributeViews().contains("posix")) {
+            return new FileAttribute<?>[] {PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString(mode))};
+        }
+        return new FileAttribute<?>[0];
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("SHA-256 is required by the Java runtime", failure);
+        }
+    }
+
+    private static void delete(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException failure) {
+            log.warn("Upload file cleanup requires local reconciliation");
+        }
+    }
+
+    public record StagedUpload(Path path, long size, byte[] digest) implements AutoCloseable {
+        @Override
+        public void close() {
+            delete(path);
+        }
+    }
+}

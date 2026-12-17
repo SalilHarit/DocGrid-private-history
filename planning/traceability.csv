@@ -1,6 +1,6 @@
 requirement,tests,tickets,status,evidence
-FR-001,T01,DG-007,Partially verified,Dev multipart size and spooling configuration checks
-FR-002,T01 T03,DG-007,Partially verified,V2 PostgreSQL metadata constraints and runtime grants
+FR-001,T01,DG-007,Verified,DocumentUploadTests verifies authenticated PDF upload and invalid file responses
+FR-002,T01 T03,DG-007,Verified,DocumentUploadTests verifies original bytes checksum and failure cleanup | LocalUploadStorageTests verifies staging allocations | PostgreSqlMigrationTests verifies V2 constraints and runtime grants
 FR-003,T02,DG-008,Not tested,
 FR-004,T02,DG-008,Not tested,
 FR-005,T04,DG-009,Not tested,

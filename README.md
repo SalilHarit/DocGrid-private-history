@@ -74,5 +74,26 @@ The dev profile exposes metrics over loopback with Spring Security authenticatio
 
 After stopping the app, return to the repository root and run `docker @compose down` in the same shell. The named volume keeps the database for the next run.
 
+## Upload a synthetic PDF locally
+
+The dev API uses HTTP Basic and a session CSRF token. The default private storage root is `.docgrid/storage` under your user directory. Set `DOCGRID_STORAGE_ROOT` before starting the app to use another private directory. On Windows, use a directory whose access controls restrict other users.
+
+With the dev app running, replace the fixture path with a synthetic PDF you own. Each `--user user` invocation prompts for the dev password. Use your configured username if you changed it.
+
+```powershell
+$base = 'http://127.0.0.1:8080'
+$cookies = New-TemporaryFile
+try {
+    $response = curl.exe --fail-with-body --silent --show-error --user user --cookie-jar $cookies.FullName "$base/api/v1/csrf"
+    if ($LASTEXITCODE -ne 0) { throw 'Could not obtain an upload token' }
+    $token = $response | ConvertFrom-Json
+    curl.exe --fail-with-body --user user --cookie $cookies.FullName --header "$($token.headerName): $($token.token)" --form 'file=@synthetic.pdf' "$base/api/v1/documents"
+} finally {
+    Remove-Item -LiteralPath $cookies.FullName
+}
+```
+
+A successful request returns HTTP 201 with the document ID, checksum, size, and workspace duplicate flag. DG-008 covers listing and downloading originals.
+
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.
