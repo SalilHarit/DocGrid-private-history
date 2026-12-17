@@ -1,4 +1,9 @@
 spring:
+  servlet:
+    multipart:
+      max-file-size: 50MB
+      max-request-size: 51MB
+      file-size-threshold: 0B
   datasource:
     url: jdbc:postgresql://127.0.0.1:${DOCGRID_DB_PORT:55432}/docgrid?connectTimeout=5
     username: docgrid_app

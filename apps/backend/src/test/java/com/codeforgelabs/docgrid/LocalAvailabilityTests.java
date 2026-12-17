@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.Ports;
+import jakarta.servlet.MultipartConfigElement;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -53,6 +54,14 @@ class LocalAvailabilityTests {
     LocalAvailabilityTests(@LocalServerPort int port, PostgreSQLContainer postgres) {
         this.port = port;
         this.postgres = postgres;
+    }
+
+    @Test
+    void boundsAndSpoolsDevMultipartRequests(@Autowired MultipartConfigElement multipart) {
+        long mebibyte = 1024L * 1024;
+        assertThat(multipart.getMaxFileSize()).isEqualTo(50 * mebibyte);
+        assertThat(multipart.getMaxRequestSize()).isEqualTo(51 * mebibyte);
+        assertThat(multipart.getFileSizeThreshold()).isZero();
     }
 
     @Test
