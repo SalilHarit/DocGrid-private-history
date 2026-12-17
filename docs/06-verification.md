@@ -92,7 +92,9 @@ From the root of a clean checkout of the PR head, with Docker Desktop running Li
 
 | Check | Expected result |
 |---|---|
-| Clean checkout, expected wrapper and reachable Docker | Four scaffold tests and one PostgreSQL migration test pass. The final line names the verified commit. |
+| Clean checkout, expected wrapper and reachable Docker | Four scaffold tests, one PostgreSQL migration test, and two dev-profile checks pass. The final line names the verified commit. |
+| The isolated dev-profile test stops and restarts its PostgreSQL container | Readiness switches from HTTP 200 to 503 and back to 200. Liveness stays HTTP 200 during the outage. |
+| The dev-profile test requests Actuator metrics | HTTP 401 for an anonymous request. An authenticated request returns the JVM, HTTP request and Hikari pool meters. |
 | Uncommitted change in a scratch checkout | The verifier stops before Gradle starts. |
 | Wrapper JAR checksum differs from the pin | The verifier rejects the JAR before executing it. |
 | Docker has no reachable Linux engine | The verifier stops before the build. |

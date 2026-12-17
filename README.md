@@ -66,7 +66,9 @@ try {
 }
 ```
 
-On startup, Flyway connects as `docgrid_migrator` to apply migrations, and Hibernate connects as `docgrid_app` to validate the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health` and look for `"status":"UP"`. The scaffold tests run independently of the dev database.
+On startup, Flyway connects as `docgrid_migrator` to apply migrations, and Hibernate connects as `docgrid_app` to validate the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health/readiness` and look for `"status":"UP"`. Readiness includes PostgreSQL and returns HTTP 503 during a database outage. Use `/actuator/health/liveness` to check whether the app process is still healthy.
+
+The dev profile exposes metrics over loopback with Spring Security authentication. Run `curl.exe --fail --user user http://127.0.0.1:8080/actuator/metrics` and enter the dev password when prompted. The endpoint lists JVM, HTTP request and Hikari connection-pool meters. See [local verification](docs/06-verification.md#m01-local-verification) for the automated outage and recovery check.
 
 After stopping the app, return to the repository root and run `docker @compose down` in the same shell. The named volume keeps the database for the next run.
 

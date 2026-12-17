@@ -39,28 +39,17 @@ This evidence covers a fresh local database. T14 module boundary checks are sche
 
 ## Local health and metrics follow-up
 
-Stopping PostgreSQL in an isolated Compose run exposed a gap in the current setup. Aggregate health returned HTTP 503 while readiness still returned HTTP 200. The local metrics endpoint returned HTTP 404 even with authentication.
+Before this change, stopping PostgreSQL in an isolated Compose run made aggregate health return HTTP 503 while readiness still returned HTTP 200. The metrics endpoint returned HTTP 404 even with authentication.
 
-The proposed `dev` settings below were tested with command-line overrides on the same backend build. The existing loopback bind and Spring Security settings apply.
+The `dev` profile now includes PostgreSQL in readiness and exposes authenticated Actuator metrics over loopback. Liveness checks app availability independently of PostgreSQL. The local verifier runs a regression test with a disposable PostgreSQL container that it stops and restarts while the same backend process stays up.
 
-```yaml
-management:
-  endpoints:
-    web:
-      exposure:
-        include: health,metrics
-  endpoint:
-    health:
-      group:
-        readiness:
-          include: readinessState,db
-```
-
-| Scenario | Result with the proposed settings |
+| Scenario | Expected behavior |
 |---|---|
-| PostgreSQL is available | Readiness and liveness returned HTTP 200. |
-| PostgreSQL stops | Readiness returned HTTP 503 and liveness returned HTTP 200. |
-| Read Actuator metrics | HTTP 401 anonymously and HTTP 200 with dev credentials. The JVM memory metric, HTTP request timer and Hikari pool metrics were available. The pool maximum was five. |
-| Read PostgreSQL statistics | The runtime role could read connections, commits, cache hits, block reads, temporary bytes and deadlocks from `pg_stat_database` for `docgrid`. |
+| PostgreSQL is available | Readiness and liveness return HTTP 200. |
+| PostgreSQL stops | Readiness returns HTTP 503 and liveness returns HTTP 200. |
+| PostgreSQL restarts | Readiness returns to HTTP 200 in the running app. |
+| Read Actuator metrics | HTTP 401 anonymously and HTTP 200 with dev credentials. The response lists JVM memory, HTTP requests and Hikari connection-pool metrics. |
+
+The earlier Compose check also confirmed that the runtime role could read connections, commits, cache hits, block reads, temporary bytes and deadlocks from `pg_stat_database` for `docgrid`.
 
 For local diagnosis, use the application metrics and PostgreSQL's built-in statistics. Keep the existing resource limits until a representative workload shows a bottleneck. Metrics collection, history and alerting belong to the later observability milestone.

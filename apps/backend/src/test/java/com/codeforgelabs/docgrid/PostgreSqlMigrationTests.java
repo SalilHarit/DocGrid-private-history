@@ -51,12 +51,16 @@ class PostgreSqlMigrationTests {
         @Bean
         @ServiceConnection
         PostgreSQLContainer postgres() {
-            // Keep this digest aligned with the PostgreSQL image in infrastructure/docker/compose.yml.
-            var image = DockerImageName.parse(
-                    "postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9");
-            return new PostgreSQLContainer(image)
-                    .withDatabaseName("docgrid_test")
-                    .withStartupTimeout(Duration.ofSeconds(90));
+            return newPostgres();
         }
+    }
+
+    static PostgreSQLContainer newPostgres() {
+        // Keep this digest aligned with the PostgreSQL image in infrastructure/docker/compose.yml.
+        var image = DockerImageName.parse(
+                "postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9");
+        return new PostgreSQLContainer(image)
+                .withDatabaseName("docgrid_test")
+                .withStartupTimeout(Duration.ofSeconds(90));
     }
 }
