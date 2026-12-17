@@ -76,15 +76,20 @@ public class LocalUploadStorage {
     }
 
     public Resource original(UUID objectId, String storageKey, long expectedSize) throws IOException {
+        Path path = originalPath(objectId, storageKey, expectedSize);
+        return new InputStreamResource(() -> {
+            validateOriginal(path, expectedSize);
+            return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+        }, "Private PDF original");
+    }
+
+    public Path originalPath(UUID objectId, String storageKey, long expectedSize) throws IOException {
         if (!keyFor(objectId).equals(storageKey)) {
             throw new IOException("Original storage key does not match its object");
         }
         Path path = root.resolve(objectId.toString()).resolve(ORIGINAL_NAME);
         validateOriginal(path, expectedSize);
-        return new InputStreamResource(() -> {
-            validateOriginal(path, expectedSize);
-            return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
-        }, "Private PDF original");
+        return path;
     }
 
     public void discardOriginal(UUID objectId) {

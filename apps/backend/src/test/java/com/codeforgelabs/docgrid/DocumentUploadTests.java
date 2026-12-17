@@ -2,6 +2,7 @@ package com.codeforgelabs.docgrid;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.net.CookieManager;
@@ -20,6 +21,10 @@ import java.util.List;
 import java.util.UUID;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.font.PDType1Font;
+import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -44,6 +49,8 @@ import tools.jackson.databind.json.JsonMapper;
             "spring.security.user.password=local-upload-fixture",
             "DOCGRID_DEV_SECOND_USER=second-fixture",
             "DOCGRID_DEV_SECOND_PASSWORD=local-second-fixture",
+            "docgrid.extraction.max-pages=2",
+            "docgrid.extraction.max-text-bytes=128",
             "spring.servlet.multipart.max-file-size=1MB",
             "spring.servlet.multipart.max-request-size=2MB"
         })
@@ -255,6 +262,102 @@ class DocumentUploadTests {
             } finally {
                 Files.move(backup, original);
             }
+        }
+    }
+
+    @Test
+    void extractsOwnerTextAndFlagsImageOnlyPdfWithoutRunningOcr() throws Exception {
+        try (var alice = client(); var bob = client()) {
+            JsonNode token = csrf(alice);
+            String textId = upload(alice, extractionPdf("Native fixture text", 1, false), BASIC, token)
+                    .path("id").asString();
+            String scannedId = upload(alice, extractionPdf("", 1, true), BASIC, token).path("id").asString();
+
+            long started = System.nanoTime();
+            var nativeResponse = extract(alice, textId, BASIC, token);
+            long nativeMillis = Duration.ofNanos(System.nanoTime() - started).toMillis();
+            assertThat(nativeResponse.statusCode()).isEqualTo(200);
+            JsonNode nativeResult = json.readTree(nativeResponse.body());
+            assertThat(nativeResult.path("documentId").asString()).isEqualTo(textId);
+            assertThat(nativeResult.path("outcome").asString()).isEqualTo("EXTRACTED");
+            assertThat(nativeResult.path("text").asString().strip()).isEqualTo("Native fixture text");
+
+            started = System.nanoTime();
+            var scanResponse = extract(alice, scannedId, BASIC, token);
+            long scanMillis = Duration.ofNanos(System.nanoTime() - started).toMillis();
+            assertThat(scanResponse.statusCode()).isEqualTo(200);
+            JsonNode scanResult = json.readTree(scanResponse.body());
+            assertThat(scanResult.path("outcome").asString()).isEqualTo("OCR_REQUIRED");
+            assertThat(scanResult.path("text").asString()).isEmpty();
+            System.out.printf("DG-009 local HTTP fixture timing: native %d ms, image-only %d ms%n",
+                    nativeMillis, scanMillis);
+
+            assertThat(extract(bob, textId, SECOND_BASIC, csrf(bob, SECOND_BASIC)).statusCode()).isEqualTo(404);
+            assertThat(extract(alice, textId, BASIC, null).statusCode()).isEqualTo(403);
+            assertThat(extract(bob, textId, null, null).statusCode()).isEqualTo(401);
+        }
+    }
+
+    @Test
+    void rejectsCorruptOriginalAndPdfLimits() throws Exception {
+        try (var alice = client()) {
+            JsonNode token = csrf(alice);
+            String manyPages = upload(alice, extractionPdf("Page", 3, false), BASIC, token).path("id").asString();
+            String tooMuchText = upload(alice, extractionPdf("é".repeat(80), 1, false), BASIC, token)
+                    .path("id").asString();
+            var pageError = extract(alice, manyPages, BASIC, token);
+            assertThat(pageError.statusCode()).isEqualTo(422);
+            assertThat(pageError.body()).contains("page limit");
+            var textError = extract(alice, tooMuchText, BASIC, token);
+            assertThat(textError.statusCode()).isEqualTo(422);
+            assertThat(textError.body()).contains("byte limit");
+
+            byte[] bytes = extractionPdf("Will become corrupt", 1, false);
+            UUID id = UUID.fromString(upload(alice, bytes, BASIC, token).path("id").asString());
+            Path original = root().resolve(storageKey(id));
+            try {
+                Files.write(original, new byte[bytes.length]);
+                assertThat(extract(alice, id.toString(), BASIC, token).statusCode()).isEqualTo(422);
+            } finally {
+                Files.write(original, bytes);
+            }
+        }
+    }
+
+    private HttpResponse<String> extract(HttpClient client, String id, String authorization, JsonNode token)
+            throws Exception {
+        var request = HttpRequest.newBuilder(url("/api/v1/documents/" + id + "/extract-text"))
+                .timeout(Duration.ofSeconds(10)).POST(HttpRequest.BodyPublishers.noBody());
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        if (token != null) {
+            request.header(token.path("headerName").asString(), token.path("token").asString());
+        }
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static byte[] extractionPdf(String text, int pages, boolean imageOnly) throws IOException {
+        try (var document = new PDDocument(); var output = new ByteArrayOutputStream()) {
+            for (int index = 0; index < pages; index++) {
+                var page = new PDPage();
+                document.addPage(page);
+                try (var content = new PDPageContentStream(document, page)) {
+                    if (imageOnly) {
+                        var image = new BufferedImage(32, 32, BufferedImage.TYPE_BYTE_GRAY);
+                        image.setRGB(10, 10, 0xffffff);
+                        content.drawImage(LosslessFactory.createFromImage(document, image), 30, 700, 100, 100);
+                    } else {
+                        content.beginText();
+                        content.setFont(new PDType1Font(Standard14Fonts.FontName.HELVETICA), 9);
+                        content.newLineAtOffset(30, 740);
+                        content.showText(text);
+                        content.endText();
+                    }
+                }
+            }
+            document.save(output);
+            return output.toByteArray();
         }
     }
 
