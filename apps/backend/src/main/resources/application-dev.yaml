@@ -13,3 +13,16 @@ spring:
   security:
     user:
       password: ${DOCGRID_DEV_PASSWORD}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db

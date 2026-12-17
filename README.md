@@ -28,6 +28,8 @@ Start Docker Desktop with Linux containers. From a clean checkout, run the M01 v
 
 The script verifies the Gradle Wrapper JAR and runs the full build, including Flyway against a fresh PostgreSQL database started by Testcontainers. It uses its own database and needs no Compose stack or development credentials. Record the commit and local result on the pull request. Hosted CI is deferred. [Architecture and review procedure](docs/06-verification.md#m01-local-verification)
 
+See the [M01 owner walkthrough](docs/m01-owner-walkthrough.md) for the verification results and M02 approval checklist.
+
 ## Run locally with PostgreSQL
 
 From the repository root in PowerShell, create the local database settings from the example.
@@ -64,7 +66,9 @@ try {
 }
 ```
 
-On startup, Flyway connects as `docgrid_migrator` to apply migrations, and Hibernate connects as `docgrid_app` to validate the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health` and look for `"status":"UP"`. The scaffold tests run independently of the dev database.
+On startup, Flyway connects as `docgrid_migrator` to apply migrations, and Hibernate connects as `docgrid_app` to validate the schema. In another terminal, run `curl.exe --fail http://127.0.0.1:8080/actuator/health/readiness` and look for `"status":"UP"`. Readiness includes PostgreSQL and returns HTTP 503 during a database outage. Use `/actuator/health/liveness` to check whether the app process is still healthy.
+
+The dev profile exposes metrics over loopback with Spring Security authentication. Run `curl.exe --fail --user user http://127.0.0.1:8080/actuator/metrics` and enter the dev password when prompted. The endpoint lists JVM, HTTP request and Hikari connection-pool meters. See [local verification](docs/06-verification.md#m01-local-verification) for the automated outage and recovery check.
 
 After stopping the app, return to the repository root and run `docker @compose down` in the same shell. The named volume keeps the database for the next run.
 
