@@ -1,6 +1,5 @@
 package com.codeforgelabs.docgrid;
-
-import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.*;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -18,6 +17,10 @@ import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.Test;
@@ -30,6 +33,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -99,7 +103,84 @@ class DocumentUploadTests {
             assertThat(Files.readAllBytes(root().resolve(key))).isEqualTo(pdf);
         }
     }
+@Test
+void concurrentIdenticalUploadsPreserveDuplicateClassification()
+        throws Exception {
 
+    byte[] bytes = pdf();
+
+    try (var firstClient = client();
+         var secondClient = client();
+         var executor = Executors.newFixedThreadPool(2)) {
+
+        JsonNode firstCsrf = csrf(firstClient);
+        JsonNode secondCsrf = csrf(secondClient);
+
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        var first = executor.submit(() -> {
+            ready.countDown();
+            if (!start.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Start barrier timed out");
+            }
+            return post(firstClient, "concurrent-a.pdf",
+                    bytes, BASIC, firstCsrf);
+        });
+
+        var second = executor.submit(() -> {
+            ready.countDown();
+            if (!start.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Start barrier timed out");
+            }
+            return post(secondClient, "concurrent-b.pdf",
+                    bytes, BASIC, secondCsrf);
+        });
+
+        try {
+            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+        } finally {
+            start.countDown();
+        }
+
+        var firstResponse = first.get(20, TimeUnit.SECONDS);
+        var secondResponse = second.get(20, TimeUnit.SECONDS);
+
+        assertThat(firstResponse.statusCode())
+                .as(firstResponse.body()).isEqualTo(201);
+        assertThat(secondResponse.statusCode())
+                .as(secondResponse.body()).isEqualTo(201);
+
+        JsonNode firstDocument = json.readTree(firstResponse.body());
+        JsonNode secondDocument = json.readTree(secondResponse.body());
+
+        assertThat(firstDocument.path("id").asString())
+                .isNotEqualTo(secondDocument.path("id").asString());
+
+        assertThat(firstDocument.path("sha256").asString())
+                .isEqualTo(secondDocument.path("sha256").asString());
+
+        long duplicateCount =
+                (firstDocument.path("duplicateDetected").asBoolean() ? 1 : 0)
+                + (secondDocument.path("duplicateDetected").asBoolean() ? 1 : 0);
+long persistedDuplicates = jdbc.queryForObject("""
+        SELECT count(*)
+        FROM docgrid.document_version
+        WHERE document_id IN (?, ?)
+          AND duplicate_detected_at_upload = true
+        """,
+        Long.class,
+        UUID.fromString(firstDocument.path("id").asString()),
+        UUID.fromString(secondDocument.path("id").asString()));
+
+assertThat(persistedDuplicates)
+        .as("Persisted duplicate classifications")
+        .isEqualTo(duplicateCount);
+        assertThat(duplicateCount)
+                .as("Exactly one of two first-time uploads should be classified as a duplicate")
+                .isEqualTo(1);
+    }
+}
     @Test
     void rejectsInvalidOrUnauthenticatedRequestsWithoutStoringAnything() throws Exception {
         long rows = documentCount();
