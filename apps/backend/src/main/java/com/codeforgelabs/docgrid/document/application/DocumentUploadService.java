@@ -1,5 +1,6 @@
 package com.codeforgelabs.docgrid.document.application;
 
+import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
 import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
 import com.codeforgelabs.docgrid.storage.LocalUploadStorage.StagedUpload;
 import java.io.IOException;
@@ -35,7 +36,6 @@ import org.springframework.web.server.ResponseStatusException;
 public class DocumentUploadService {
     private static final Logger log = LoggerFactory.getLogger(DocumentUploadService.class);
     private static final byte[] PDF_HEADER = "%PDF-".getBytes(StandardCharsets.US_ASCII);
-    private static final UUID LOCAL_WORKSPACE = localIdentity("workspace:local");
 
     private final LocalUploadStorage storage;
     private final JdbcTemplate jdbc;
@@ -51,14 +51,14 @@ public class DocumentUploadService {
         transaction.setTimeout(5);
     }
 
-    public UploadResult upload(InputStream input, long maxBytes, String originalFilename, String username) {
+    public DocumentMetadata upload(InputStream input, long maxBytes, String originalFilename, String username) {
         String title = titleFrom(originalFilename);
-        UUID ownerId = localIdentity("owner:" + username);
+        LocalDocumentOwner owner = LocalDocumentOwner.fromUsername(username);
         try (StagedUpload staged = storage.stage(input, maxBytes)) {
             validatePdf(staged);
             UUID objectId = UUID.randomUUID();
             String key = storage.promote(staged, objectId);
-            return writeMetadata(staged, objectId, key, title, ownerId);
+            return writeMetadata(staged, objectId, key, title, owner);
         } catch (IOException failure) {
             throw unavailable();
         }
@@ -91,8 +91,8 @@ public class DocumentUploadService {
         }
     }
 
-    private UploadResult writeMetadata(StagedUpload staged, UUID objectId, String storageKey, String title,
-            UUID ownerId) {
+    private DocumentMetadata writeMetadata(StagedUpload staged, UUID objectId, String storageKey, String title,
+            LocalDocumentOwner owner) {
         UUID documentId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
         OffsetDateTime createdAt = OffsetDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MICROS);
@@ -108,7 +108,7 @@ public class DocumentUploadService {
                                 JOIN docgrid.document d ON d.id = v.document_id
                                 WHERE o.sha256 = ? AND d.workspace_id = ?
                             )
-                            """, Boolean.class, staged.digest(), LOCAL_WORKSPACE));
+                            """, Boolean.class, staged.digest(), owner.workspaceId()));
                     jdbc.update("""
                             INSERT INTO docgrid.stored_object (id, storage_key, sha256, size_bytes, created_at)
                             VALUES (?, ?, ?, ?, ?)
@@ -116,13 +116,13 @@ public class DocumentUploadService {
                     jdbc.update("""
                             INSERT INTO docgrid.document (id, workspace_id, owner_id, title, created_at)
                             VALUES (?, ?, ?, ?, ?)
-                            """, documentId, LOCAL_WORKSPACE, ownerId, title, createdAt);
+                            """, documentId, owner.workspaceId(), owner.ownerId(), title, createdAt);
                     jdbc.update("""
                             INSERT INTO docgrid.document_version
                                 (id, document_id, version_no, object_id, media_type, duplicate_detected_at_upload)
                             VALUES (?, ?, 1, ?, 'application/pdf', ?)
                             """, versionId, documentId, objectId, duplicate);
-                    return new UploadResult(documentId, versionId, title, HexFormat.of().formatHex(staged.digest()),
+                    return new DocumentMetadata(documentId, versionId, title, HexFormat.of().formatHex(staged.digest()),
                             staged.size(), createdAt, duplicate);
                 } catch (DataAccessException failure) {
                     throw new MetadataWriteFailure(failure);
@@ -137,10 +137,6 @@ public class DocumentUploadService {
             log.warn("Upload transaction needs reconciliation for object {}", objectId);
             throw unavailable();
         }
-    }
-
-    private static UUID localIdentity(String value) {
-        return UUID.nameUUIDFromBytes(("docgrid:dev:" + value).getBytes(StandardCharsets.UTF_8));
     }
 
     private static String titleFrom(String originalFilename) {
@@ -161,7 +157,4 @@ public class DocumentUploadService {
             super(cause);
         }
     }
-
-    public record UploadResult(UUID id, UUID versionId, String title, String sha256, long sizeBytes,
-            OffsetDateTime createdAt, boolean duplicateDetected) {}
 }

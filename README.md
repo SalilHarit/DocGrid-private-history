@@ -93,7 +93,20 @@ try {
 }
 ```
 
-A successful request returns HTTP 201 with the document ID, checksum, size, and workspace duplicate flag. DG-008 covers listing and downloading originals.
+A successful request returns HTTP 201 with the document ID, checksum, size, and workspace duplicate flag.
+
+## List and download your PDFs
+
+Use the same dev credentials that uploaded the file. These read requests use HTTP Basic and do not require a CSRF token.
+
+```powershell
+$id = 'replace-with-your-upload-id'
+curl.exe --fail-with-body --user user "$base/api/v1/documents?page=0&size=20"
+curl.exe --fail-with-body --user user "$base/api/v1/documents/$id"
+curl.exe --fail --user user --output downloaded.pdf "$base/api/v1/documents/$id/content"
+```
+
+To try owner isolation locally, set `DOCGRID_DEV_SECOND_USER` to a distinct username and `DOCGRID_DEV_SECOND_PASSWORD` to a separate password before starting the dev app. Both accounts use the same local workspace. Their lists and downloads are owner-scoped. Attempting to look up or download another owner's ID returns HTTP 404. See the [DG-008 review note](docs/dg008-document-access-review.md) for the scope and tests.
 
 ## Copyright
 Copyright © 2026 SalilHarit. All rights reserved.

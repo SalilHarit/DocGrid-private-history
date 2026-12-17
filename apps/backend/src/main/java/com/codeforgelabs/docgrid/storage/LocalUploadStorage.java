@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
@@ -16,6 +17,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
+import org.springframework.core.io.InputStreamResource;
+import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
@@ -69,7 +72,19 @@ public class LocalUploadStorage {
             delete(directory);
             throw failure;
         }
-        return objectId + "/" + ORIGINAL_NAME;
+        return keyFor(objectId);
+    }
+
+    public Resource original(UUID objectId, String storageKey, long expectedSize) throws IOException {
+        if (!keyFor(objectId).equals(storageKey)) {
+            throw new IOException("Original storage key does not match its object");
+        }
+        Path path = root.resolve(objectId.toString()).resolve(ORIGINAL_NAME);
+        validateOriginal(path, expectedSize);
+        return new InputStreamResource(() -> {
+            validateOriginal(path, expectedSize);
+            return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+        }, "Private PDF original");
     }
 
     public void discardOriginal(UUID objectId) {
@@ -82,16 +97,32 @@ public class LocalUploadStorage {
         if (root.getParent() == null) {
             throw new IOException("A dedicated upload storage directory is required");
         }
-        for (Path current = root; current != null; current = current.getParent()) {
+        validateDirectories(root);
+        Files.createDirectories(root, permissions("rwx------"));
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            throw new FileAlreadyExistsException("Upload storage directory is unavailable");
+        }
+    }
+
+    private static void validateOriginal(Path path, long expectedSize) throws IOException {
+        validateDirectories(path.getParent());
+        var file = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!file.isRegularFile() || file.size() != expectedSize) {
+            throw new IOException("Original is unavailable or has an unexpected size");
+        }
+    }
+
+    private static void validateDirectories(Path directory) throws IOException {
+        for (Path current = directory; current != null; current = current.getParent()) {
             if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)
                     && !Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS)) {
                 throw new IOException("Upload storage requires a real directory");
             }
         }
-        Files.createDirectories(root, permissions("rwx------"));
-        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            throw new FileAlreadyExistsException("Upload storage directory is unavailable");
-        }
+    }
+
+    private static String keyFor(UUID objectId) {
+        return objectId + "/" + ORIGINAL_NAME;
     }
 
     private FileAttribute<?>[] permissions(String mode) {

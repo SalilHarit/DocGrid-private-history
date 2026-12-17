@@ -1,8 +1,8 @@
 requirement,tests,tickets,status,evidence
 FR-001,T01,DG-007,Verified,DocumentUploadTests verifies authenticated PDF upload and invalid file responses
 FR-002,T01 T03,DG-007,Verified,DocumentUploadTests verifies original bytes checksum and failure cleanup | LocalUploadStorageTests verifies staging allocations | PostgreSqlMigrationTests verifies V2 constraints and runtime grants
-FR-003,T02,DG-008,Not tested,
-FR-004,T02,DG-008,Not tested,
+FR-003,T02,DG-008,Verified,DocumentUploadTests covers owner-scoped lists counts details and exact original download
+FR-004,T02,DG-008,Verified,DocumentUploadTests covers saved duplicate status across owners and workspace isolation
 FR-005,T04,DG-009,Not tested,
 FR-006,T05,DG-010,Not tested,
 FR-007,T05,DG-010,Not tested,

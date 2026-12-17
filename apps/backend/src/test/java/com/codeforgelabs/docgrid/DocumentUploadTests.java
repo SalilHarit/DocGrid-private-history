@@ -42,12 +42,16 @@ import tools.jackson.databind.json.JsonMapper;
             "DOCGRID_DB_MIGRATION_PASSWORD=test",
             "spring.security.user.name=upload-fixture",
             "spring.security.user.password=local-upload-fixture",
+            "DOCGRID_DEV_SECOND_USER=second-fixture",
+            "DOCGRID_DEV_SECOND_PASSWORD=local-second-fixture",
             "spring.servlet.multipart.max-file-size=1MB",
             "spring.servlet.multipart.max-request-size=2MB"
         })
 class DocumentUploadTests {
     private static final String BASIC = "Basic " + Base64.getEncoder().encodeToString(
             "upload-fixture:local-upload-fixture".getBytes(StandardCharsets.UTF_8));
+    private static final String SECOND_BASIC = "Basic " + Base64.getEncoder().encodeToString(
+            "second-fixture:local-second-fixture".getBytes(StandardCharsets.UTF_8));
 
     @TempDir
     static Path temp;
@@ -153,14 +157,143 @@ class DocumentUploadTests {
         assertThat(documentCount()).isEqualTo(rows);
     }
 
+    @Test
+    void scopesListingsDetailsAndOriginalsToTheAuthenticatedOwner() throws Exception {
+        byte[] bytes = pdf();
+        try (var alice = client(); var bob = client()) {
+            long aliceTotal = list(alice, BASIC, "").path("totalElements").asLong();
+            long bobTotal = list(bob, SECOND_BASIC, "").path("totalElements").asLong();
+            JsonNode token = csrf(alice);
+            JsonNode aliceFirst = upload(alice, bytes, BASIC, token);
+            JsonNode aliceSecond = upload(alice, pdf(), BASIC, token);
+            JsonNode bobCopy = upload(bob, bytes, SECOND_BASIC, csrf(bob, SECOND_BASIC));
+            String first = aliceFirst.path("id").asString();
+            String second = aliceSecond.path("id").asString();
+            String copy = bobCopy.path("id").asString();
+            jdbc.update("""
+                    UPDATE docgrid.document SET created_at = TIMESTAMPTZ '2099-01-01 00:00:00Z' WHERE id IN (?, ?)
+                    """, UUID.fromString(first), UUID.fromString(second));
+
+            String higher = first.compareTo(second) > 0 ? first : second;
+            String lower = higher.equals(first) ? second : first;
+            JsonNode page = list(alice, BASIC, "?size=1");
+            assertThat(page.path("totalElements").asLong()).isEqualTo(aliceTotal + 2);
+            assertThat(page.path("items").get(0).path("id").asString()).isEqualTo(higher);
+            assertThat(list(alice, BASIC, "?size=1&page=1").path("items").get(0).path("id").asString())
+                    .isEqualTo(lower);
+
+            JsonNode bobPage = list(bob, SECOND_BASIC, "");
+            assertThat(bobPage.path("totalElements").asLong()).isEqualTo(bobTotal + 1);
+            var bobItem = bobPage.path("items").valueStream()
+                    .filter(item -> item.path("id").asString().equals(copy)).findFirst().orElseThrow();
+            assertThat(bobItem.path("duplicateDetected").asBoolean()).isTrue();
+            assertThat(json.readTree(get(bob, "/" + copy, SECOND_BASIC).body())).isEqualTo(bobItem);
+            assertThat(bobItem.has("ownerId") || bobItem.has("storageKey")).isFalse();
+            assertThat(bobCopy.path("sha256")).isEqualTo(aliceFirst.path("sha256"));
+            assertThat(get(bob, "/" + first, SECOND_BASIC).statusCode()).isEqualTo(404);
+            assertThat(get(bob, "/" + first + "/content", SECOND_BASIC).statusCode()).isEqualTo(404);
+            assertThat(get(alice, "/" + copy + "/content", BASIC).statusCode()).isEqualTo(404);
+            assertThat(get(alice, "/" + UUID.randomUUID(), BASIC).statusCode()).isEqualTo(404);
+            assertThat(get(alice, "", null).statusCode()).isEqualTo(401);
+            assertThat(get(alice, "?size=101", BASIC).statusCode()).isEqualTo(400);
+            JsonNode empty = list(alice, BASIC, "?size=1&page=2147483647");
+            assertThat(empty.path("items").isEmpty()).isTrue();
+            assertThat(empty.path("totalElements").asLong()).isEqualTo(aliceTotal + 2);
+
+            var original = alice.send(readRequest("/" + first + "/content", BASIC),
+                    HttpResponse.BodyHandlers.ofByteArray());
+            assertThat(original.statusCode()).isEqualTo(200);
+            assertThat(original.headers().firstValue("Content-Type")).contains("application/pdf");
+            assertThat(original.headers().firstValue("Content-Length")).contains(Long.toString(bytes.length));
+            assertThat(original.headers().firstValue("Content-Disposition").orElseThrow()).startsWith("attachment;");
+            assertThat(original.body()).isEqualTo(bytes);
+        }
+    }
+
+    @Test
+    void selectsTheHighestVersionAndKeepsDuplicateMatchesWithinTheWorkspace() throws Exception {
+        byte[] bytes = pdf();
+        try (var alice = client()) {
+            JsonNode token = csrf(alice);
+            UUID otherWorkspace = UUID.fromString(upload(alice, bytes, BASIC, token).path("id").asString());
+            jdbc.update("UPDATE docgrid.document SET workspace_id = ? WHERE id = ?", UUID.randomUUID(), otherWorkspace);
+            JsonNode document = upload(alice, bytes, BASIC, token);
+            UUID id = UUID.fromString(document.path("id").asString());
+            assertThat(document.path("duplicateDetected").asBoolean()).isFalse();
+            assertThat(get(alice, "/" + otherWorkspace, BASIC).statusCode()).isEqualTo(404);
+            assertThat(get(alice, "/" + otherWorkspace + "/content", BASIC).statusCode()).isEqualTo(404);
+
+            UUID object = UUID.randomUUID();
+            UUID latest = UUID.randomUUID();
+            jdbc.update("""
+                    INSERT INTO docgrid.stored_object (id, storage_key, sha256, size_bytes, created_at)
+                    VALUES (?, ?, decode(repeat('07', 32), 'hex'), 1, now())
+                    """, object, object + "/original.pdf");
+            jdbc.update("""
+                    INSERT INTO docgrid.document_version (id, document_id, object_id, version_no,
+                        media_type, duplicate_detected_at_upload)
+                    VALUES (?, ?, ?, 2, 'application/pdf', true)
+                    """, latest, id, object);
+            JsonNode detail = json.readTree(get(alice, "/" + id, BASIC).body());
+            assertThat(detail.path("versionId").asString()).isEqualTo(latest.toString());
+            assertThat(detail.path("duplicateDetected").asBoolean()).isTrue();
+            JsonNode listItem = list(alice, BASIC, "").path("items").valueStream()
+                    .filter(item -> item.path("id").asString().equals(id.toString())).findFirst().orElseThrow();
+            assertThat(listItem).isEqualTo(detail);
+        }
+    }
+
+    @Test
+    void reportsAnUnavailableOriginalOnlyToItsOwner() throws Exception {
+        try (var alice = client(); var bob = client()) {
+            UUID id = UUID.fromString(upload(alice, pdf(), BASIC, csrf(alice)).path("id").asString());
+            Path original = root().resolve(storageKey(id));
+            Path backup = Files.move(original, original.resolveSibling("temporarily-unavailable.pdf"));
+            try {
+                assertThat(get(alice, "/" + id + "/content", BASIC).statusCode()).isEqualTo(503);
+                assertThat(get(bob, "/" + id + "/content", SECOND_BASIC).statusCode()).isEqualTo(404);
+            } finally {
+                Files.move(backup, original);
+            }
+        }
+    }
+
+    private JsonNode upload(HttpClient client, byte[] bytes, String authorization, JsonNode token) throws Exception {
+        var response = post(client, "fixture.pdf", bytes, authorization, token);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
+        return json.readTree(response.body());
+    }
+
+    private JsonNode list(HttpClient client, String authorization, String query) throws Exception {
+        var response = get(client, query, authorization);
+        assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+        return json.readTree(response.body());
+    }
+
+    private HttpResponse<String> get(HttpClient client, String path, String authorization) throws Exception {
+        return client.send(readRequest(path, authorization), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpRequest readRequest(String path, String authorization) {
+        var request = HttpRequest.newBuilder(url("/api/v1/documents" + path)).timeout(Duration.ofSeconds(10)).GET();
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+        return request.build();
+    }
+
     private static HttpClient client() {
         return HttpClient.newBuilder().cookieHandler(new CookieManager())
                 .connectTimeout(Duration.ofSeconds(5)).build();
     }
 
     private JsonNode csrf(HttpClient client) throws Exception {
+        return csrf(client, BASIC);
+    }
+
+    private JsonNode csrf(HttpClient client, String authorization) throws Exception {
         var request = HttpRequest.newBuilder(url("/api/v1/csrf"))
-                .header("Authorization", BASIC).timeout(Duration.ofSeconds(10)).GET().build();
+                .header("Authorization", authorization).timeout(Duration.ofSeconds(10)).GET().build();
         var response = client.send(request, HttpResponse.BodyHandlers.ofString());
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
         return json.readTree(response.body());
@@ -216,6 +349,7 @@ class DocumentUploadTests {
 
     private static byte[] pdf() throws IOException {
         try (var document = new PDDocument(); var bytes = new ByteArrayOutputStream()) {
+            document.getDocumentInformation().setTitle(UUID.randomUUID().toString());
             document.addPage(new PDPage());
             document.save(bytes);
             return bytes.toByteArray();
