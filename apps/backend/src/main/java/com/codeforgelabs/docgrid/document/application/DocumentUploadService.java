@@ -1,8 +1,4 @@
 package com.codeforgelabs.docgrid.document.application;
-
-import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
-import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
-import com.codeforgelabs.docgrid.storage.LocalUploadStorage.StagedUpload;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +10,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.UUID;
 import java.util.concurrent.Semaphore;
+
 import org.apache.pdfbox.io.IOUtils;
 import org.apache.pdfbox.io.RandomAccessReadBufferedFile;
 import org.apache.pdfbox.pdfparser.PDFParser;
@@ -22,6 +19,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.CannotCreateTransactionException;
@@ -30,6 +28,10 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
+
+import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
+import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
+import com.codeforgelabs.docgrid.storage.LocalUploadStorage.StagedUpload;
 
 @Service
 @Profile("dev")
@@ -42,13 +44,43 @@ public class DocumentUploadService {
     private final TransactionTemplate transaction;
     private final Semaphore pdfValidationSlots = new Semaphore(2);
 
-    public DocumentUploadService(LocalUploadStorage storage, JdbcTemplate jdbc,
-            PlatformTransactionManager transactionManager) {
-        this.storage = storage;
-        this.jdbc = jdbc;
-        this.transaction = new TransactionTemplate(transactionManager);
-        transaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-        transaction.setTimeout(5);
+public DocumentUploadService(
+        LocalUploadStorage storage,
+        JdbcTemplate jdbc,
+        PlatformTransactionManager transactionManager) {
+    this.storage = storage;
+    this.jdbc = jdbc;
+    this.transaction = new TransactionTemplate(transactionManager);
+    transaction.setPropagationBehavior(
+            TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    transaction.setIsolationLevel(
+            TransactionDefinition.ISOLATION_READ_COMMITTED);
+    transaction.setTimeout(5);
+}
+private void acquireDuplicateClassificationLock(
+        UUID workspaceId, byte[] digest) {
+
+    String lockIdentity =
+            workspaceId + ":" + HexFormat.of().formatHex(digest);
+
+    jdbc.execute((ConnectionCallback<Void>) connection -> {
+        try (var timeout = connection.prepareStatement("""
+                SELECT set_config('lock_timeout', '3000ms', true)
+                """)) {
+            timeout.execute();
+        }
+
+        try (var statement = connection.prepareStatement("""
+                SELECT pg_advisory_xact_lock(
+                    hashtextextended(?, 0)
+                )
+                """)) {
+            statement.setString(1, lockIdentity);
+            statement.execute();
+        }
+
+        return null;
+    });
     }
 
     public DocumentMetadata upload(InputStream input, long maxBytes, String originalFilename, String username) {
@@ -100,7 +132,11 @@ public class DocumentUploadService {
         try {
             return transaction.execute(status -> {
                 try {
-                    boolean duplicate = Boolean.TRUE.equals(jdbc.queryForObject("""
+                    acquireDuplicateClassificationLock(
+                            owner.workspaceId(), staged.digest());
+
+        boolean duplicate = Boolean.TRUE.equals(
+                jdbc.queryForObject("""
                             SELECT EXISTS (
                                 SELECT 1
                                 FROM docgrid.stored_object o

@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.sql.Connection;
 import java.time.Duration;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -20,6 +21,8 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+
+import javax.sql.DataSource;
 
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -33,6 +36,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+
+import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -67,12 +72,17 @@ class DocumentUploadTests {
 
     private final int port;
     private final JdbcTemplate jdbc;
+    private final DataSource dataSource;
     private final JsonMapper json = new JsonMapper();
 
     @Autowired
-    DocumentUploadTests(@LocalServerPort int port, JdbcTemplate jdbc) {
+    DocumentUploadTests(
+            @LocalServerPort int port,
+            JdbcTemplate jdbc,
+            DataSource dataSource) {
         this.port = port;
         this.jdbc = jdbc;
+        this.dataSource = dataSource;
     }
 
     @Test
@@ -179,6 +189,87 @@ assertThat(persistedDuplicates)
         assertThat(duplicateCount)
                 .as("Exactly one of two first-time uploads should be classified as a duplicate")
                 .isEqualTo(1);
+    }
+    }
+
+    @Test
+    void advisoryLockTimeoutRollsBackAndAllowsRecovery() throws Exception {
+    byte[] bytes = pdf();
+    byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+
+    UUID workspaceId =
+            LocalDocumentOwner.fromUsername("upload-fixture").workspaceId();
+
+    String lockIdentity =
+            workspaceId + ":" + HexFormat.of().formatHex(digest);
+
+    long documentsBefore = documentCount();
+    long objectsBefore = jdbc.queryForObject(
+            "SELECT count(*) FROM docgrid.stored_object", Long.class);
+    long filesBefore = fileCount();
+
+    try (Connection blocker = dataSource.getConnection()) {
+        blocker.setAutoCommit(false);
+
+        try {
+            // Hold the same advisory lock the upload service needs.
+            try (var statement = blocker.prepareStatement("""
+                    SELECT pg_advisory_xact_lock(
+                        hashtextextended(?, 0)
+                    )
+                    """)) {
+                statement.setString(1, lockIdentity);
+                statement.execute();
+            }
+
+            try (var http = client()) {
+                JsonNode token = csrf(http);
+
+                long started = System.nanoTime();
+
+                var response = post(
+                        http, "blocked.pdf", bytes, BASIC, token);
+
+                Duration elapsed = Duration.ofNanos(
+                        System.nanoTime() - started);
+
+                assertThat(response.statusCode())
+                        .as(response.body())
+                        .isEqualTo(503);
+
+                assertThat(elapsed)
+                        .as("Upload must terminate after database lock timeout")
+                        .isGreaterThan(Duration.ofSeconds(2))
+                        .isLessThan(Duration.ofSeconds(10));
+
+                assertThat(documentCount()).isEqualTo(documentsBefore);
+
+                assertThat(jdbc.queryForObject(
+                        "SELECT count(*) FROM docgrid.stored_object",
+                        Long.class)).isEqualTo(objectsBefore);
+
+                assertThat(fileCount()).isEqualTo(filesBefore);
+            }
+        } finally {
+            // Rollback releases the transaction-scoped advisory lock.
+            blocker.rollback();
+        }
+    }
+
+    // A failed upload must not establish a duplicate.
+    try (var http = client()) {
+        JsonNode token = csrf(http);
+
+        var retry = post(http, "retry.pdf", bytes, BASIC, token);
+
+        assertThat(retry.statusCode())
+                .as(retry.body())
+                .isEqualTo(201);
+
+        JsonNode document = json.readTree(retry.body());
+
+        assertThat(document.path("duplicateDetected").asBoolean())
+                .isFalse();
     }
 }
     @Test
