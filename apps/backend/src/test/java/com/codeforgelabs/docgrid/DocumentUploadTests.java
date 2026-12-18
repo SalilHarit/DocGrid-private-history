@@ -1,4 +1,5 @@
 package com.codeforgelabs.docgrid;
+
 import static org.assertj.core.api.Assertions.*;
 
 import java.io.ByteArrayOutputStream;
@@ -44,18 +45,16 @@ import tools.jackson.databind.json.JsonMapper;
 
 @ActiveProfiles("dev")
 @Import(PostgreSqlMigrationTests.ContainerConfiguration.class)
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        useMainMethod = SpringBootTest.UseMainMethod.ALWAYS,
-        properties = {
-            "DOCGRID_DB_RUNTIME_PASSWORD=test",
-            "DOCGRID_DB_MIGRATION_PASSWORD=test",
-            "spring.security.user.name=upload-fixture",
-            "spring.security.user.password=local-upload-fixture",
-            "DOCGRID_DEV_SECOND_USER=second-fixture",
-            "DOCGRID_DEV_SECOND_PASSWORD=local-second-fixture",
-            "spring.servlet.multipart.max-file-size=1MB",
-            "spring.servlet.multipart.max-request-size=2MB"
-        })
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, useMainMethod = SpringBootTest.UseMainMethod.ALWAYS, properties = {
+        "DOCGRID_DB_RUNTIME_PASSWORD=test",
+        "DOCGRID_DB_MIGRATION_PASSWORD=test",
+        "spring.security.user.name=upload-fixture",
+        "spring.security.user.password=local-upload-fixture",
+        "DOCGRID_DEV_SECOND_USER=second-fixture",
+        "DOCGRID_DEV_SECOND_PASSWORD=local-second-fixture",
+        "spring.servlet.multipart.max-file-size=1MB",
+        "spring.servlet.multipart.max-request-size=2MB"
+})
 class DocumentUploadTests {
     private static final String BASIC = "Basic " + Base64.getEncoder().encodeToString(
             "upload-fixture:local-upload-fixture".getBytes(StandardCharsets.UTF_8));
@@ -113,165 +112,164 @@ class DocumentUploadTests {
             assertThat(Files.readAllBytes(root().resolve(key))).isEqualTo(pdf);
         }
     }
-@Test
-void concurrentIdenticalUploadsPreserveDuplicateClassification()
-        throws Exception {
 
-    byte[] bytes = pdf();
+    @Test
+    void concurrentIdenticalUploadsPreserveDuplicateClassification()
+            throws Exception {
 
-    try (var firstClient = client();
-         var secondClient = client();
-         var executor = Executors.newFixedThreadPool(2)) {
+        byte[] bytes = pdf();
 
-        JsonNode firstCsrf = csrf(firstClient);
-        JsonNode secondCsrf = csrf(secondClient);
+        try (var firstClient = client();
+                var secondClient = client();
+                var executor = Executors.newFixedThreadPool(2)) {
 
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch start = new CountDownLatch(1);
+            JsonNode firstCsrf = csrf(firstClient);
+            JsonNode secondCsrf = csrf(secondClient);
 
-        var first = executor.submit(() -> {
-            ready.countDown();
-            if (!start.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Start barrier timed out");
+            CountDownLatch ready = new CountDownLatch(2);
+            CountDownLatch start = new CountDownLatch(1);
+
+            var first = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Start barrier timed out");
+                }
+                return post(firstClient, "concurrent-a.pdf",
+                        bytes, BASIC, firstCsrf);
+            });
+
+            var second = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Start barrier timed out");
+                }
+                return post(secondClient, "concurrent-b.pdf",
+                        bytes, BASIC, secondCsrf);
+            });
+
+            try {
+                assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                start.countDown();
             }
-            return post(firstClient, "concurrent-a.pdf",
-                    bytes, BASIC, firstCsrf);
-        });
 
-        var second = executor.submit(() -> {
-            ready.countDown();
-            if (!start.await(5, TimeUnit.SECONDS)) {
-                throw new IllegalStateException("Start barrier timed out");
-            }
-            return post(secondClient, "concurrent-b.pdf",
-                    bytes, BASIC, secondCsrf);
-        });
+            var firstResponse = first.get(20, TimeUnit.SECONDS);
+            var secondResponse = second.get(20, TimeUnit.SECONDS);
 
-        try {
-            assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
-        } finally {
-            start.countDown();
+            assertThat(firstResponse.statusCode())
+                    .as(firstResponse.body()).isEqualTo(201);
+            assertThat(secondResponse.statusCode())
+                    .as(secondResponse.body()).isEqualTo(201);
+
+            JsonNode firstDocument = json.readTree(firstResponse.body());
+            JsonNode secondDocument = json.readTree(secondResponse.body());
+
+            assertThat(firstDocument.path("id").asString())
+                    .isNotEqualTo(secondDocument.path("id").asString());
+
+            assertThat(firstDocument.path("sha256").asString())
+                    .isEqualTo(secondDocument.path("sha256").asString());
+
+            long duplicateCount = (firstDocument.path("duplicateDetected").asBoolean() ? 1 : 0)
+                    + (secondDocument.path("duplicateDetected").asBoolean() ? 1 : 0);
+            long persistedDuplicates = jdbc.queryForObject("""
+                    SELECT count(*)
+                    FROM docgrid.document_version
+                    WHERE document_id IN (?, ?)
+                      AND duplicate_detected_at_upload = true
+                    """,
+                    Long.class,
+                    UUID.fromString(firstDocument.path("id").asString()),
+                    UUID.fromString(secondDocument.path("id").asString()));
+
+            assertThat(persistedDuplicates)
+                    .as("Persisted duplicate classifications")
+                    .isEqualTo(duplicateCount);
+            assertThat(duplicateCount)
+                    .as("Exactly one of two first-time uploads should be classified as a duplicate")
+                    .isEqualTo(1);
         }
-
-        var firstResponse = first.get(20, TimeUnit.SECONDS);
-        var secondResponse = second.get(20, TimeUnit.SECONDS);
-
-        assertThat(firstResponse.statusCode())
-                .as(firstResponse.body()).isEqualTo(201);
-        assertThat(secondResponse.statusCode())
-                .as(secondResponse.body()).isEqualTo(201);
-
-        JsonNode firstDocument = json.readTree(firstResponse.body());
-        JsonNode secondDocument = json.readTree(secondResponse.body());
-
-        assertThat(firstDocument.path("id").asString())
-                .isNotEqualTo(secondDocument.path("id").asString());
-
-        assertThat(firstDocument.path("sha256").asString())
-                .isEqualTo(secondDocument.path("sha256").asString());
-
-        long duplicateCount =
-                (firstDocument.path("duplicateDetected").asBoolean() ? 1 : 0)
-                + (secondDocument.path("duplicateDetected").asBoolean() ? 1 : 0);
-long persistedDuplicates = jdbc.queryForObject("""
-        SELECT count(*)
-        FROM docgrid.document_version
-        WHERE document_id IN (?, ?)
-          AND duplicate_detected_at_upload = true
-        """,
-        Long.class,
-        UUID.fromString(firstDocument.path("id").asString()),
-        UUID.fromString(secondDocument.path("id").asString()));
-
-assertThat(persistedDuplicates)
-        .as("Persisted duplicate classifications")
-        .isEqualTo(duplicateCount);
-        assertThat(duplicateCount)
-                .as("Exactly one of two first-time uploads should be classified as a duplicate")
-                .isEqualTo(1);
-    }
     }
 
     @Test
     void advisoryLockTimeoutRollsBackAndAllowsRecovery() throws Exception {
-    byte[] bytes = pdf();
-    byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
+        byte[] bytes = pdf();
+        byte[] digest = MessageDigest.getInstance("SHA-256").digest(bytes);
 
-    UUID workspaceId =
-            LocalDocumentOwner.fromUsername("upload-fixture").workspaceId();
+        UUID workspaceId = LocalDocumentOwner.fromUsername("upload-fixture").workspaceId();
 
-    String lockIdentity =
-            workspaceId + ":" + HexFormat.of().formatHex(digest);
+        String lockIdentity = workspaceId + ":" + HexFormat.of().formatHex(digest);
 
-    long documentsBefore = documentCount();
-    long objectsBefore = jdbc.queryForObject(
-            "SELECT count(*) FROM docgrid.stored_object", Long.class);
-    long filesBefore = fileCount();
+        long documentsBefore = documentCount();
+        long objectsBefore = jdbc.queryForObject(
+                "SELECT count(*) FROM docgrid.stored_object", Long.class);
+        long filesBefore = fileCount();
 
-    try (Connection blocker = dataSource.getConnection()) {
-        blocker.setAutoCommit(false);
+        try (Connection blocker = dataSource.getConnection()) {
+            blocker.setAutoCommit(false);
 
-        try {
-            // Hold the same advisory lock the upload service needs.
-            try (var statement = blocker.prepareStatement("""
-                    SELECT pg_advisory_xact_lock(
-                        hashtextextended(?, 0)
-                    )
-                    """)) {
-                statement.setString(1, lockIdentity);
-                statement.execute();
+            try {
+                // Hold the same advisory lock the upload service needs.
+                try (var statement = blocker.prepareStatement("""
+                        SELECT pg_advisory_xact_lock(
+                            hashtextextended(?, 0)
+                        )
+                        """)) {
+                    statement.setString(1, lockIdentity);
+                    statement.execute();
+                }
+
+                try (var http = client()) {
+                    JsonNode token = csrf(http);
+
+                    long started = System.nanoTime();
+
+                    var response = post(
+                            http, "blocked.pdf", bytes, BASIC, token);
+
+                    Duration elapsed = Duration.ofNanos(
+                            System.nanoTime() - started);
+
+                    assertThat(response.statusCode())
+                            .as(response.body())
+                            .isEqualTo(503);
+
+                    assertThat(elapsed)
+                            .as("Upload must terminate after database lock timeout")
+                            .isGreaterThan(Duration.ofSeconds(2))
+                            .isLessThan(Duration.ofSeconds(10));
+
+                    assertThat(documentCount()).isEqualTo(documentsBefore);
+
+                    assertThat(jdbc.queryForObject(
+                            "SELECT count(*) FROM docgrid.stored_object",
+                            Long.class)).isEqualTo(objectsBefore);
+
+                    assertThat(fileCount()).isEqualTo(filesBefore);
+                }
+            } finally {
+                // Rollback releases the transaction-scoped advisory lock.
+                blocker.rollback();
             }
+        }
 
-            try (var http = client()) {
-                JsonNode token = csrf(http);
+        // A failed upload must not establish a duplicate.
+        try (var http = client()) {
+            JsonNode token = csrf(http);
 
-                long started = System.nanoTime();
+            var retry = post(http, "retry.pdf", bytes, BASIC, token);
 
-                var response = post(
-                        http, "blocked.pdf", bytes, BASIC, token);
+            assertThat(retry.statusCode())
+                    .as(retry.body())
+                    .isEqualTo(201);
 
-                Duration elapsed = Duration.ofNanos(
-                        System.nanoTime() - started);
+            JsonNode document = json.readTree(retry.body());
 
-                assertThat(response.statusCode())
-                        .as(response.body())
-                        .isEqualTo(503);
-
-                assertThat(elapsed)
-                        .as("Upload must terminate after database lock timeout")
-                        .isGreaterThan(Duration.ofSeconds(2))
-                        .isLessThan(Duration.ofSeconds(10));
-
-                assertThat(documentCount()).isEqualTo(documentsBefore);
-
-                assertThat(jdbc.queryForObject(
-                        "SELECT count(*) FROM docgrid.stored_object",
-                        Long.class)).isEqualTo(objectsBefore);
-
-                assertThat(fileCount()).isEqualTo(filesBefore);
-            }
-        } finally {
-            // Rollback releases the transaction-scoped advisory lock.
-            blocker.rollback();
+            assertThat(document.path("duplicateDetected").asBoolean())
+                    .isFalse();
         }
     }
 
-    // A failed upload must not establish a duplicate.
-    try (var http = client()) {
-        JsonNode token = csrf(http);
-
-        var retry = post(http, "retry.pdf", bytes, BASIC, token);
-
-        assertThat(retry.statusCode())
-                .as(retry.body())
-                .isEqualTo(201);
-
-        JsonNode document = json.readTree(retry.body());
-
-        assertThat(document.path("duplicateDetected").asBoolean())
-                .isFalse();
-    }
-}
     @Test
     void rejectsInvalidOrUnauthenticatedRequestsWithoutStoringAnything() throws Exception {
         long rows = documentCount();
@@ -475,7 +473,8 @@ assertThat(persistedDuplicates)
             JsonNode csrf) throws Exception {
         String boundary = "docgrid-fixture-boundary";
         byte[] prefix = ("--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
-                + filename + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.US_ASCII);
+                + filename + "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                .getBytes(StandardCharsets.US_ASCII);
         byte[] suffix = ("\r\n--" + boundary + "--\r\n").getBytes(StandardCharsets.US_ASCII);
         var request = HttpRequest.newBuilder(url("/api/v1/documents"))
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)

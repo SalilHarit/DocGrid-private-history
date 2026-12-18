@@ -1,4 +1,5 @@
 package com.codeforgelabs.docgrid.document.application;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -44,43 +45,43 @@ public class DocumentUploadService {
     private final TransactionTemplate transaction;
     private final Semaphore pdfValidationSlots = new Semaphore(2);
 
-public DocumentUploadService(
-        LocalUploadStorage storage,
-        JdbcTemplate jdbc,
-        PlatformTransactionManager transactionManager) {
-    this.storage = storage;
-    this.jdbc = jdbc;
-    this.transaction = new TransactionTemplate(transactionManager);
-    transaction.setPropagationBehavior(
-            TransactionDefinition.PROPAGATION_REQUIRES_NEW);
-    transaction.setIsolationLevel(
-            TransactionDefinition.ISOLATION_READ_COMMITTED);
-    transaction.setTimeout(5);
-}
-private void acquireDuplicateClassificationLock(
-        UUID workspaceId, byte[] digest) {
+    public DocumentUploadService(
+            LocalUploadStorage storage,
+            JdbcTemplate jdbc,
+            PlatformTransactionManager transactionManager) {
+        this.storage = storage;
+        this.jdbc = jdbc;
+        this.transaction = new TransactionTemplate(transactionManager);
+        transaction.setPropagationBehavior(
+                TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        transaction.setIsolationLevel(
+                TransactionDefinition.ISOLATION_READ_COMMITTED);
+        transaction.setTimeout(5);
+    }
 
-    String lockIdentity =
-            workspaceId + ":" + HexFormat.of().formatHex(digest);
+    private void acquireDuplicateClassificationLock(
+            UUID workspaceId, byte[] digest) {
 
-    jdbc.execute((ConnectionCallback<Void>) connection -> {
-        try (var timeout = connection.prepareStatement("""
-                SELECT set_config('lock_timeout', '3000ms', true)
-                """)) {
-            timeout.execute();
-        }
+        String lockIdentity = workspaceId + ":" + HexFormat.of().formatHex(digest);
 
-        try (var statement = connection.prepareStatement("""
-                SELECT pg_advisory_xact_lock(
-                    hashtextextended(?, 0)
-                )
-                """)) {
-            statement.setString(1, lockIdentity);
-            statement.execute();
-        }
+        jdbc.execute((ConnectionCallback<Void>) connection -> {
+            try (var timeout = connection.prepareStatement("""
+                    SELECT set_config('lock_timeout', '3000ms', true)
+                    """)) {
+                timeout.execute();
+            }
 
-        return null;
-    });
+            try (var statement = connection.prepareStatement("""
+                    SELECT pg_advisory_xact_lock(
+                        hashtextextended(?, 0)
+                    )
+                    """)) {
+                statement.setString(1, lockIdentity);
+                statement.execute();
+            }
+
+            return null;
+        });
     }
 
     public DocumentMetadata upload(InputStream input, long maxBytes, String originalFilename, String username) {
@@ -135,16 +136,16 @@ private void acquireDuplicateClassificationLock(
                     acquireDuplicateClassificationLock(
                             owner.workspaceId(), staged.digest());
 
-        boolean duplicate = Boolean.TRUE.equals(
-                jdbc.queryForObject("""
-                            SELECT EXISTS (
-                                SELECT 1
-                                FROM docgrid.stored_object o
-                                JOIN docgrid.document_version v ON v.object_id = o.id
-                                JOIN docgrid.document d ON d.id = v.document_id
-                                WHERE o.sha256 = ? AND d.workspace_id = ?
-                            )
-                            """, Boolean.class, staged.digest(), owner.workspaceId()));
+                    boolean duplicate = Boolean.TRUE.equals(
+                            jdbc.queryForObject("""
+                                    SELECT EXISTS (
+                                        SELECT 1
+                                        FROM docgrid.stored_object o
+                                        JOIN docgrid.document_version v ON v.object_id = o.id
+                                        JOIN docgrid.document d ON d.id = v.document_id
+                                        WHERE o.sha256 = ? AND d.workspace_id = ?
+                                    )
+                                    """, Boolean.class, staged.digest(), owner.workspaceId()));
                     jdbc.update("""
                             INSERT INTO docgrid.stored_object (id, storage_key, sha256, size_bytes, created_at)
                             VALUES (?, ?, ?, ?, ?)
@@ -169,7 +170,8 @@ private void acquireDuplicateClassificationLock(
             storage.discardOriginal(objectId);
             throw unavailable();
         } catch (DataAccessException | TransactionException failure) {
-            // A failed commit acknowledgement can leave a committed row. Preserve the file for reconciliation.
+            // A failed commit acknowledgement can leave a committed row. Preserve the file
+            // for reconciliation.
             log.warn("Upload transaction needs reconciliation for object {}", objectId);
             throw unavailable();
         }

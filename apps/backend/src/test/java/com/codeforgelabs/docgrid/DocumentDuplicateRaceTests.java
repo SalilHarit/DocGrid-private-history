@@ -25,10 +25,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 @ActiveProfiles("dev")
 @Import(PostgreSqlMigrationTests.ContainerConfiguration.class)
-@SpringBootTest(
-    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    useMainMethod = SpringBootTest.UseMainMethod.ALWAYS,
-    properties = {
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, useMainMethod = SpringBootTest.UseMainMethod.ALWAYS, properties = {
         "DOCGRID_DB_RUNTIME_PASSWORD=test",
         "DOCGRID_DB_MIGRATION_PASSWORD=test",
         "DOCGRID_DEV_PASSWORD=local-upload-fixture",
@@ -38,8 +35,7 @@ import org.springframework.test.context.ActiveProfiles;
         "DOCGRID_DEV_SECOND_PASSWORD=local-second-fixture",
         "spring.servlet.multipart.max-file-size=1MB",
         "spring.servlet.multipart.max-request-size=2MB"
-    }
-)
+})
 class DocumentDuplicateRaceTests {
 
     @Autowired
@@ -60,12 +56,10 @@ class DocumentDuplicateRaceTests {
 
         try (var executor = Executors.newFixedThreadPool(2)) {
 
-            var first = executor.submit(() ->
-                insertAfterCoordinatedLookup(
+            var first = executor.submit(() -> insertAfterCoordinatedLookup(
                     workspace, digest, bothReadsComplete));
 
-            var second = executor.submit(() ->
-                insertAfterCoordinatedLookup(
+            var second = executor.submit(() -> insertAfterCoordinatedLookup(
                     workspace, digest, bothReadsComplete));
 
             UUID firstId = first.get(15, TimeUnit.SECONDS);
@@ -74,10 +68,10 @@ class DocumentDuplicateRaceTests {
             assertThat(firstId).isNotEqualTo(secondId);
 
             var flags = jdbc.queryForList("""
-                SELECT v.duplicate_detected_at_upload
-                FROM docgrid.document_version v
-                WHERE v.document_id IN (?, ?)
-                """, Boolean.class, firstId, secondId);
+                    SELECT v.duplicate_detected_at_upload
+                    FROM docgrid.document_version v
+                    WHERE v.document_id IN (?, ?)
+                    """, Boolean.class, firstId, secondId);
 
             assertThat(flags).hasSize(2);
             assertThat(flags).containsExactlyInAnyOrder(false, false);
@@ -97,24 +91,23 @@ class DocumentDuplicateRaceTests {
 
             connection.setAutoCommit(false);
             connection.setTransactionIsolation(
-                Connection.TRANSACTION_READ_COMMITTED);
+                    Connection.TRANSACTION_READ_COMMITTED);
 
             try {
                 boolean duplicate;
 
-                try (PreparedStatement query =
-                        connection.prepareStatement("""
-                            SELECT EXISTS (
-                                SELECT 1
-                                FROM docgrid.stored_object o
-                                JOIN docgrid.document_version v
-                                  ON v.object_id = o.id
-                                JOIN docgrid.document d
-                                  ON d.id = v.document_id
-                                WHERE o.sha256 = ?
-                                  AND d.workspace_id = ?
-                            )
-                            """)) {
+                try (PreparedStatement query = connection.prepareStatement("""
+                        SELECT EXISTS (
+                            SELECT 1
+                            FROM docgrid.stored_object o
+                            JOIN docgrid.document_version v
+                              ON v.object_id = o.id
+                            JOIN docgrid.document d
+                              ON d.id = v.document_id
+                            WHERE o.sha256 = ?
+                              AND d.workspace_id = ?
+                        )
+                        """)) {
 
                     query.setBytes(1, digest);
                     query.setObject(2, workspace);
@@ -130,30 +123,28 @@ class DocumentDuplicateRaceTests {
 
                 Timestamp now = Timestamp.from(Instant.now());
 
-                try (PreparedStatement insert =
-                        connection.prepareStatement("""
-                            INSERT INTO docgrid.stored_object
-                              (id, storage_key, sha256,
-                               size_bytes, created_at)
-                            VALUES (?, ?, ?, ?, ?)
-                            """)) {
+                try (PreparedStatement insert = connection.prepareStatement("""
+                        INSERT INTO docgrid.stored_object
+                          (id, storage_key, sha256,
+                           size_bytes, created_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        """)) {
 
                     insert.setObject(1, objectId);
                     insert.setString(
-                        2, objectId + "/original.pdf");
+                            2, objectId + "/original.pdf");
                     insert.setBytes(3, digest);
                     insert.setLong(4, 1L);
                     insert.setTimestamp(5, now);
                     insert.executeUpdate();
                 }
 
-                try (PreparedStatement insert =
-                        connection.prepareStatement("""
-                            INSERT INTO docgrid.document
-                              (id, workspace_id, owner_id,
-                               title, created_at)
-                            VALUES (?, ?, ?, ?, ?)
-                            """)) {
+                try (PreparedStatement insert = connection.prepareStatement("""
+                        INSERT INTO docgrid.document
+                          (id, workspace_id, owner_id,
+                           title, created_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        """)) {
 
                     insert.setObject(1, documentId);
                     insert.setObject(2, workspace);
@@ -163,15 +154,14 @@ class DocumentDuplicateRaceTests {
                     insert.executeUpdate();
                 }
 
-                try (PreparedStatement insert =
-                        connection.prepareStatement("""
-                            INSERT INTO docgrid.document_version
-                              (id, document_id, version_no,
-                               object_id, media_type,
-                               duplicate_detected_at_upload)
-                            VALUES (?, ?, 1, ?,
-                                    'application/pdf', ?)
-                            """)) {
+                try (PreparedStatement insert = connection.prepareStatement("""
+                        INSERT INTO docgrid.document_version
+                          (id, document_id, version_no,
+                           object_id, media_type,
+                           duplicate_detected_at_upload)
+                        VALUES (?, ?, 1, ?,
+                                'application/pdf', ?)
+                        """)) {
 
                     insert.setObject(1, versionId);
                     insert.setObject(2, documentId);
