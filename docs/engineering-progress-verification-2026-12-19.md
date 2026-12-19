@@ -63,6 +63,8 @@ Relevant existing references: [SRS](02-SRS.md), [architecture](03-architecture.m
 | DG-011-T06-A | Evaluate naive orphan predicate against T03 | In-flight promoted file meets predicate | **Unsafe classification hypothesis supported by T03**; no destructive scanner was executed. |
 | DG-011-T06-C3 | Concurrent SQL state-transition race, both orders, disposable `public.dg011_t06_intent` | See section 5 | **Database coordination protocol passed**, not integrated into application. |
 | DG-011-T06-C4 | Write to disposable Windows temp file as simulated stale uploader | SHA-256 and size changed; see section 6 | **Unfenced filesystem mutation capability verified**, not an application exploit. |
+| DG-011-T06-C5 | Overwrite stale Attempt A in distinct disposable attempt paths | A SHA-256 changed; B SHA-256 remained `9582A0BB…4DF788` | **Isolated pathname isolation passed**, not integrated ownership fencing. |
+| DG-011-T06-C6 | Hold Attempt A with Windows non-delete-sharing handle; attempt deletion, release and retry | First delete `IOException` / `0x80070020`; retry succeeded; B unchanged. First hash preflight aborted before deletion. | **Isolated Windows sharing/retry behavior verified**, not an application recovery-worker test. |
 
 Selected evidence provenance: local archives under `Documents\DocGrid-Evidence` were reported for T02/T03/T04/T05. T03 had `test-results.xml`, `test-source.diff`, and `base-commit.txt`. The working test file `apps/backend/src/test/java/com/codeforgelabs/docgrid/DocumentUploadTests.java` was locally modified; preserve it and its evidence before any checkout/reset. Evidence files, complete logs and hashes should be attached to the relevant review ticket after independent inspection; they are **not** embedded in this report. The local backend JAR hash was reported as `6AF10B8857381CC1D0AD89540591F799EA512A028E01F013970B36F223965ACA`, but build provenance was not established.
 
@@ -90,6 +92,8 @@ Selected evidence provenance: local archives under `Documents\DocGrid-Evidence` 
 | Content | Original synthetic marker | `STALE-UPLOADER-WRITE` |
 
 **Verified:** A database token is not an OS-enforced filesystem permission. **Limit:** This experiment did not use DocGrid, a real revoked token, a concurrent recovery process, or PostgreSQL. It proves a potential design hazard, **not a demonstrated application-level stale-write defect**.
+
+**Additional 19 Dec evidence:** [Experiment notebook §§ K–L](engineering-experiments-2026-12-19.md) records exact C5/C6 fixture hashes, PowerShell/.NET handle flags, the aborted C6 preflight, HRESULT `0x80070020`, successful retry, and limitations. These are **FS SIMULATED**, not APP VERIFIED.
 
 ## 7. Architectural decision candidates (not approved/implemented)
 
@@ -138,7 +142,7 @@ Selected evidence provenance: local archives under `Documents\DocGrid-Evidence` 
 - PostgreSQL locks and fencing tokens protect **database transitions**; they do not automatically revoke a stale process's OS file handle.
 - Keep experimental artifacts and local modifications separate from reviewed product changes. Do not claim passing tests that were not run against the documentation PR head.
 
-**Overall:** M01 approved; M02 functionality present with important crash-consistency limitations; both database race orders experimentally passed; filesystem mutation hazard demonstrated in isolation; automated safe recovery and production-readiness **remain open**.
+**Overall:** M01 approved; M02 functionality present with important crash-consistency limitations; both database race orders experimentally passed; filesystem mutation hazard, attempt-path isolation and Windows deletion retry demonstrated in isolation; automated safe recovery and production-readiness **remain open**.
 
 ### Review request
 
