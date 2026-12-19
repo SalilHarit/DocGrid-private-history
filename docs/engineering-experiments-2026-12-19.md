@@ -196,7 +196,74 @@ COMMIT;
 
 **Result: FS SIMULATED.** OS file mutation succeeded because it had ordinary write permission. The DB fencing token has no inherent effect on `Files.write` or a preexisting file handle. **Not** proof that the current DocGrid application overwrites its originals; current UUID-based keys reduce accidental collision. It motivates an integrated ownership/fencing test before cleanup or path reuse.
 
-## K. Cross-experiment causal map
+## K. DG-011-T06-C5 — attempt-path isolation (19 December 2026)
+
+**Question:** If an obsolete attempt continues writing to its own pathname, do distinct attempt-specific directories prevent that particular write from changing a newer attempt's bytes?
+
+**Environment:** Windows PowerShell 5.1; disposable root `C:\Users\salil\AppData\Local\Temp\dg011-t06-c4-e366c5936f564307a77eaf44f12ace63`. This reused the **synthetic** C4 temp root, not the DocGrid application storage directory. Created `attempt-A/original.pdf` and `attempt-B/original.pdf` using `[System.IO.File]::WriteAllText` with respective contents `ATTEMPT-A-TOKEN-1` and `ATTEMPT-B-TOKEN-2`. The labels 'stale token 1' and 'current token 2' were **conceptual**, not checked against PostgreSQL.
+
+**Baseline:** Both paths created, with `RESULT=ATTEMPT_PATHS_CREATED`.
+
+| Fixture | SHA-256 before | SHA-256 after |
+|---|---|---|
+| Attempt A | `B574464AFF970579DF1F3871B9C00EBF4E6DA76546DFD5D4D73616CB99A3A4D8` | `628AA2B1B398A50AACCF7530F12C5354EEC089509920193FFAAE899B8CF7903F` |
+| Attempt B | `9582A0BB4138604A89B36B5831BAFC4C2D48316EAD42209C4440F878544DF788` | `9582A0BB4138604A89B36B5831BAFC4C2D48316EAD42209C4440F878544DF788` |
+
+**Procedure:** Assert both baseline hashes; overwrite **only** Attempt A via `[System.IO.File]::WriteAllText($fileA, "STALE-UPLOADER-A-AFTER-OWNERSHIP-REVOKED")`; recompute hashes; assert A changed and B unchanged.
+
+**Actual stdout:** `RESULT=ATTEMPT_PATH_ISOLATION_PASSED`. A's SHA-256 changed; B's remained identical.
+
+**Result: FS SIMULATED — PASS for the bounded pathname-isolation claim.** Writing A did not change B in this setup. **Not established:** real ownership revocation, access control, protection against a process deliberately opening B's pathname, Windows hard-link/reparse-point attacks, shared-path aliases, or application-level filesystem fencing. No DocGrid service, PostgreSQL transition or concurrency was involved.
+
+## L. DG-011-T06-C6 — Windows sharing violation and retry (19 December 2026)
+
+**Question:** Can a recovery-style delete fail while another process holds a non-delete-sharing handle, and succeed after that handle is released without affecting a distinct attempt?
+
+**Fixture:** Reuse C5 paths after its mutation. Expected A SHA-256 `628AA2B1B398A50AACCF7530F12C5354EEC089509920193FFAAE899B8CF7903F`; expected B SHA-256 `9582A0BB4138604A89B36B5831BAFC4C2D48316EAD42209C4440F878544DF788`.
+
+**Handle holder:** Separate PowerShell process **PID 26148**, opened Attempt A with:
+
+```powershell
+$stream = [System.IO.File]::Open(
+    $fileA,
+    [System.IO.FileMode]::Open,
+    [System.IO.FileAccess]::ReadWrite,
+    [System.IO.FileShare]::ReadWrite
+)
+# Wait for operator input; finally: $stream.Dispose()
+```
+
+Holder printed `HANDLE_OPEN=True`, `PROCESS_PID=26148`, `SHARE_MODE=ReadWrite (Delete not permitted)`. The operator kept the handle open while running deletion in another PowerShell process.
+
+**Aborted first preflight (recorded, not counted as deletion test):** The first deletion script tried `Get-FileHash` on A *after* the holder opened it. PowerShell returned a file-in-use error, and the script threw `Attempt A baseline mismatch. Aborting.` **before reaching `File.Delete`**. The error demonstrates a conflicting read-open attempt, not a deletion result. Revised preflight checked A's existence and B's known SHA-256, without reopening A for hashing.
+
+**Deletion under contention:** The revised script called `[System.IO.File]::Delete($fileA)` and caught `System.IO.IOException`.
+
+```text
+RECOVERY_DELETE_ATTEMPT=True
+DELETE_RESULT=BLOCKED_BY_IO_EXCEPTION
+EXCEPTION_TYPE=System.IO.IOException
+HRESULT=80070020
+ATTEMPT_A_EXISTS=True
+ATTEMPT_B_EXISTS=True
+HASH_B=9582A0BB4138604A89B36B5831BAFC4C2D48316EAD42209C4440F878544DF788
+```
+
+`0x80070020` is the Windows sharing-violation HRESULT. **After the operator released the holder's handle**, the retry script validated both hashes and invoked `[System.IO.File]::Delete($fileA)` again:
+
+```text
+RETRY_DELETE_SUCCEEDED=True
+ATTEMPT_B_EXISTS=True
+HASH_B=9582A0BB4138604A89B36B5831BAFC4C2D48316EAD42209C4440F878544DF788
+```
+
+**Result: FS SIMULATED — PASS.** On this Windows fixture, deletion was blocked by an incompatible open handle and later succeeded once contention ended. B was preserved in both observations. The provided retry output implies the handle was no longer blocking; it does **not** include a separate pasted `HANDLE_RELEASED=True` line from PID 26148, so that specific log line is not claimed as captured.
+
+**Architectural inference (not implemented):** Distinguish durable reclamation authorization from physical deletion completion; treat transient sharing violations as retryable, observe failed cleanup, and verify absence before marking cleanup complete. Never equate a database fencing transition with an OS-level guarantee that bytes were deleted. This test deliberately used .NET `FileShare.ReadWrite` on Windows; it does **not** establish Java/PDFBox file-open flags, Linux unlink behavior, DocGrid cleanup-worker behavior, or crash-safe integrated recovery.
+
+**Minimal replay order:** (1) Create unique A/B fixture paths and record SHA-256; (2) mutate A and assert B unchanged (C5); (3) hold A open in process 1 with no delete-sharing; (4) call `File.Delete(A)` from process 2, capture exception and verify B; (5) dispose process 1 handle; (6) retry deletion and verify A absent, B unchanged. Never run against product storage.
+
+## M. Cross-experiment causal map
 
 ```mermaid
 flowchart TD
@@ -212,11 +279,13 @@ flowchart TD
   K[C3: DB conditional state and fencing] --> L[One SQL winner, loser UPDATE 0]
   L --> M[No automatic OS fencing]
   N[C4: unfenced temp-file overwrite] --> M
+  O[C5: attempt-specific path isolation] --> P[Stale write to A leaves B unchanged]
+  Q[C6: open Windows handle] --> R[Delete sharing violation then successful retry]
 ```
 
 **Combined conclusion:** Current best-effort cleanup covers some ordinary exception paths but cannot guarantee recovery after process death. SQL row locks/CAS are necessary tools for a recovery state machine but insufficient for filesystem ownership. Correct cleanup needs both a durable decision protocol and safe handling of active/stale file writers.
 
-## L. Missing experiments and acceptance gates
+## N. Missing experiments and acceptance gates
 
 1. **Reproducible artifacts:** Pin exact Git commit, modified-test diff, JAR provenance, fixture bytes/hash, JUnit XML, application logs, DB snapshots and filesystem inventory. Local evidence should be preserved without committing secrets.
 2. **Crash matrix:** Before stage; mid-stage; after stage; during validation; before/after promote; before/after DB BEGIN; after each INSERT; during COMMIT acknowledgement; after commit before HTTP 201; during delete/quarantine. Distinguish SIGKILL from host power loss.
@@ -227,7 +296,7 @@ flowchart TD
 7. **Security and operations:** Verify least privilege, owner isolation, no document contents in logs, audit events, backup+restore of DB **and** bytes.
 8. **Milestone decision:** Update normative FR-002/T03 and backlog only after owner review; experimental prefix DG-011-Txx is not completion of future M04 DG-011.
 
-## M. Reproduction record template
+## O. Reproduction record template
 
 ```text
 Experiment ID:
