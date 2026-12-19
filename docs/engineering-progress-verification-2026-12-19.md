@@ -1,5 +1,7 @@
 # Engineering progress and verification record — 30 Nov–19 Dec 2026
 
+> **Detailed engineering record:** This page is an executive index, **not the complete audit**. Read the [source-level architecture audit](engineering-source-audit-2026-12-19.md) for Java/Spring MVC/Security, JDBC/HikariCP, PostgreSQL, PDFBox, filesystem internals, code references and failure modes; read the [experiment notebook](engineering-experiments-2026-12-19.md) for DG-009 and DG-011 setup, controls, SQL, race-order observations, hashes, reproducibility and limitations. The companion documents contain the technical evidence omitted from the original version of this page.
+
 **Status:** Evidence-based retrospective; documentation only. **Baseline:** `main` at `247ee6d7f6f2ce40df89c367ee6a78b792b661bf` when prepared (19 Dec 2026). **Scope:** M01 foundation, M02 upload/access, concurrency investigation, DG-011-* experimental storage-consistency investigation, and outstanding gates. This document does **not** approve new architecture or change requirements.
 
 > **Naming caution:** The experimental prefix **DG-011-Txx** below was used in local investigation of *storage consistency*. The normative backlog's **DG-011** is a **future M04 claims/leases/cancellation ticket** (FR-008/FR-009). These are **not the same completed ticket**. Similarly, experimental `T02` etc. are not necessarily the SRS's canonical verification `T02`. Preserve this distinction when updating planning or traceability.
