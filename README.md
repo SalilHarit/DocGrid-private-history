@@ -1,18 +1,18 @@
 # DocGrid | Engineering handoff v0.1
-Baseline: 2026-11-30 • Status: owner approved the design baseline and M01 kickoff
+Baseline: 2026-11-30 â€¢ Status: owner approved the design baseline and M01 kickoff
 
 DocGrid is a self-hosted PDF processing and search project for learning Java backend engineering and distributed systems. The backend scaffold lives in `apps/backend`. Document upload and retrieval begin in M02.
 
 ## Reading order
-1. `docs/01-charter.md` — business scope and stakeholders.
-2. `docs/02-SRS.md` — normative requirements and acceptance criteria.
-3. `docs/03-architecture.md` — staged HLD and boundaries.
-4. `docs/04-detailed-design.md` — first vertical slice and durable jobs.
-5. `contracts/openapi.yaml` — proposed stage-1 interface.
-6. `docs/05-security.md` and `docs/06-verification.md` — controls and release evidence.
-7. `docs/07-development.md`, `AGENTS.md`, `CONTRIBUTING.md` — implementation rules.
-8. `planning/backlog.csv`, `planning/traceability.csv`, `docs/08-roadmap.md` — execution.
-9. `docs/adr/0001-baseline.md`, `docs/09-operations.md`, `docs/10-learning.md` — decisions, runbooks and learning.
+1. `docs/01-charter.md` â€” business scope and stakeholders.
+2. `docs/02-SRS.md` â€” normative requirements and acceptance criteria.
+3. `docs/03-architecture.md` â€” staged HLD and boundaries.
+4. `docs/04-detailed-design.md` â€” first vertical slice and durable jobs.
+5. `contracts/openapi.yaml` â€” proposed stage-1 interface.
+6. `docs/05-security.md` and `docs/06-verification.md` â€” controls and release evidence.
+7. `docs/07-development.md`, `AGENTS.md`, `CONTRIBUTING.md` â€” implementation rules.
+8. `planning/backlog.csv`, `planning/traceability.csv`, `docs/08-roadmap.md` â€” execution.
+9. `docs/adr/0001-baseline.md`, `docs/09-operations.md`, `docs/10-learning.md` â€” decisions, runbooks and learning.
 
 M01 covers repository setup, toolchain verification, the backend scaffold, and local database and build checks. Kafka, Kubernetes, distributed services, and frontend polish require milestone approval. All thresholds are proposed lab targets. The SRS controls scope and the API contract follows the SRS. Resolve conflicts through a reviewed change.
 
@@ -127,6 +127,10 @@ Use synthetic development data only.
 
 The default initial delay and fixed delay are 30 seconds.
 The recovery worker discovers at most 25 candidates per batch.
+
+Upload attempts are registered before staging bytes are created.
+Recovery targets deterministic files associated with durable records.
+Historical anonymous artifacts require offline review.
 
 This configuration permits guarded reclamation of unpublished
 upload artifacts. It does not authorize automatic deletion of

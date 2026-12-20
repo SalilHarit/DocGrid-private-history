@@ -36,13 +36,54 @@ public class LocalUploadStorage {
         this.root = Path.of(root).toAbsolutePath().normalize();
     }
 
-    public StagedUpload stage(InputStream input, long maxBytes) throws IOException {
+
+    public void prepareNewObject(UUID objectId) throws IOException {
+
         ensureRoot();
-        Path staged = Files.createTempFile(root, ".upload-", ".part", permissions("rw-------"));
+
+        // Do not establish durable ownership over a pre-existing
+        // or inaccessible filesystem artifact.
+        if (!Files.notExists(
+                    stagingPath(objectId), LinkOption.NOFOLLOW_LINKS)
+                || !Files.notExists(
+                    root.resolve(objectId.toString()),
+                    LinkOption.NOFOLLOW_LINKS)) {
+
+            throw new FileAlreadyExistsException(
+                    "Generated upload identity is not unused");
+        }
+    }
+
+    private Path stagingPath(UUID objectId) {
+        return root.resolve(".upload-" + objectId + ".part");
+    }
+
+    /**
+     * Creates staging bytes under an already-registered object identity.
+     * The caller is responsible for holding the object lock.
+     */
+    public StagedUpload stage(
+            InputStream input, long maxBytes, UUID objectId)
+            throws IOException {
+
+        ensureRoot();
+
+        Path staged = stagingPath(objectId);
+
+        // Never truncate or overwrite an existing staging artifact.
+        Files.createFile(staged, permissions("rw-------"));
+
+        return writeStaged(input, maxBytes, staged);
+    }
+
+    private StagedUpload writeStaged(
+            InputStream input, long maxBytes, Path staged)
+            throws IOException {
+
         MessageDigest digest = sha256();
         long size = 0;
         try {
-            try (var output = Files.newOutputStream(staged)) {
+            try (var output = Files.newOutputStream(staged, java.nio.file.StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 byte[] buffer = new byte[BUFFER_SIZE];
                 int read;
                 while ((read = input.read(buffer)) != -1) {
@@ -73,6 +114,38 @@ public class LocalUploadStorage {
             throw failure;
         }
         return keyFor(objectId);
+    }
+
+    /**
+     * Reclaims only the deterministic staging path for a validated claim.
+     * The caller must hold the object lock and active recovery claim.
+     */
+    public void deleteStagedForRecovery(UUID objectId)
+            throws IOException {
+
+        validateDirectories(root);
+
+        Path staged = stagingPath(objectId);
+
+        if (Files.exists(staged, LinkOption.NOFOLLOW_LINKS)) {
+
+            var attributes = Files.readAttributes(
+                    staged,
+                    BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+
+            if (!attributes.isRegularFile()) {
+                throw new IOException(
+                        "Staging recovery target is not a regular file");
+            }
+
+            Files.deleteIfExists(staged);
+        }
+
+        if (!Files.notExists(staged, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException(
+                    "Recovery cannot confirm staging file absence");
+        }
     }
 
     public Resource original(UUID objectId, String storageKey, long expectedSize) throws IOException {

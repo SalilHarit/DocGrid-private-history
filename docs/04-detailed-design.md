@@ -47,10 +47,13 @@ Accepted 2026-12-20 under [ADR-0003](adr/0003-durable-upload-lifecycle.md).
 The upload_attempt lifecycle introduced by Flyway V3-V5
 extends the original upload sequence above.
 
-Register the durable attempt before promotion. Coordinate
-promotion and recovery through per-object locks and active
-database claims. Publish the attempt and document metadata
-in one transaction.
+Register the durable attempt before creating staging bytes.
+Derive the staging path from the registered object identity.
+Hold the object lock across streaming, validation and promotion.
+Validate the staging claim before writing and before promotion.
+Release the object lock before metadata publication.
+Publish the attempt and document metadata in one transaction.
+Recovery reclaims registered staging and unpublished originals.
 
 Recovery uses conditional claims with increasing fencing
 tokens, database-clock leases and bounded retries.

@@ -102,53 +102,135 @@ public class DocumentUploadService {
         });
     }
 
-    public DocumentMetadata upload(InputStream input, long maxBytes, String originalFilename, String username) {
+    public DocumentMetadata upload(
+            InputStream input, long maxBytes,
+            String originalFilename, String username) {
+
         String title = titleFrom(originalFilename);
         LocalDocumentOwner owner = LocalDocumentOwner.fromUsername(username);
-        try (StagedUpload staged = storage.stage(input, maxBytes)) {
-            validatePdf(staged);
-            UUID objectId = UUID.randomUUID();
-            UUID attemptId = UUID.randomUUID();
-            String expectedKey = objectId + "/original.pdf";
-            attempts.create(attemptId, objectId, expectedKey, UPLOAD_LEASE);
-            String key = promoteWithClaim(staged, attemptId, objectId, expectedKey);
-            return writeMetadata(staged, attemptId, objectId, key, title, owner);
-        } catch (UploadClaimLost failure) {
-            log.warn("Upload promotion claim lost: {}", failure.getMessage());
-            throw unavailable();
-        } catch (IOException failure) {
+
+        UUID objectId = UUID.randomUUID();
+        UUID attemptId = UUID.randomUUID();
+        String expectedKey = objectId + "/original.pdf";
+
+        // No staging bytes may exist before durable registration.
+        try {
+            storage.prepareNewObject(objectId);
+
+            attempts.create(
+                    attemptId, objectId, expectedKey, UPLOAD_LEASE);
+
+        } catch (IOException | DataAccessException | TransactionException failure) {
+            log.warn("Unable to register upload attempt {}", attemptId);
             throw unavailable();
         }
-    }
 
-    private String promoteWithClaim(
-            StagedUpload staged, UUID attemptId, UUID objectId, String expectedKey)
-            throws IOException {
+        StagedUpload prepared;
+        String key;
+
         try (var ignored = objectFileLock.acquire(objectId)) {
-            try {
-                return promotionTransaction.execute(status -> {
-                    if (!attempts.lockActiveStagingClaim(
-                            attemptId, objectId, expectedKey, 1)) {
-                        throw new UploadClaimLost("Promotion claim is no longer active");
-                    }
 
-                    String key;
-                    try {
-                        key = storage.promote(staged, objectId);
-                    } catch (IOException failure) {
-                        throw new PromotionIoFailure(failure);
-                    }
+            // Short transaction: prevent a delayed uploader from
+            // creating staging bytes after recovery acquired ownership.
+            boolean active = Boolean.TRUE.equals(
+                    promotionTransaction.execute(status ->
+                            attempts.lockActiveStagingClaim(
+                                    attemptId, objectId, expectedKey, 1)));
 
-                    if (!expectedKey.equals(key) || !attempts.markReady(attemptId, 1)) {
-                        throw new UploadClaimLost("Promotion could not transition to READY");
-                    }
-                    return key;
-                });
-            } catch (PromotionIoFailure failure) {
-                throw failure.ioFailure;
+            if (!active) {
+                throw new UploadClaimLost(
+                        "Staging claim is no longer active");
             }
+
+            // The OS file lock covers staging, validation and promotion,
+            // but no database transaction spans these operations.
+            try (StagedUpload staged =
+                    storage.stage(input, maxBytes, objectId)) {
+
+                validatePdf(staged);
+
+                key = promoteWithClaim(
+                        staged, attemptId, objectId, expectedKey);
+
+                prepared = staged;
+            }
+
+        } catch (UploadClaimLost failure) {
+
+            log.warn("Upload staging or promotion claim lost for {}",
+                    objectId);
+
+            throw unavailable();
+
+        } catch (ResponseStatusException failure) {
+
+            // Preserve the original validation response. Cleanup is
+            // recoverable if closing the staged file was unsuccessful.
+            tryAbandon(attemptId);
+            throw failure;
+
+        } catch (IOException failure) {
+
+            tryAbandon(attemptId);
+            throw unavailable();
+
+        } catch (DataAccessException | TransactionException failure) {
+
+            // Unexpected database outcome: preserve artifacts for
+            // authoritative reconciliation rather than delete blindly.
+            log.warn("Upload preparation needs reconciliation for {}",
+                    objectId);
+
+            throw unavailable();
+        }
+
+        // Release the object lock before publication. The publication
+        // failure handler may invoke recovery and acquire it again.
+        return writeMetadata(
+                prepared, attemptId, objectId, key, title, owner);
+    }
+
+    /**
+     * Caller holds the object lock across staging and promotion.
+     */
+    private String promoteWithClaim(
+            StagedUpload staged, UUID attemptId,
+            UUID objectId, String expectedKey)
+            throws IOException {
+
+        try {
+            return promotionTransaction.execute(status -> {
+
+                if (!attempts.lockActiveStagingClaim(
+                        attemptId, objectId, expectedKey, 1)) {
+
+                    throw new UploadClaimLost(
+                            "Promotion claim is no longer active");
+                }
+
+                String key;
+
+                try {
+                    key = storage.promote(staged, objectId);
+                } catch (IOException failure) {
+                    throw new PromotionIoFailure(failure);
+                }
+
+                if (!expectedKey.equals(key)
+                        || !attempts.markReady(attemptId, 1)) {
+
+                    throw new UploadClaimLost(
+                            "Promotion could not transition to READY");
+                }
+
+                return key;
+            });
+
+        } catch (PromotionIoFailure failure) {
+            throw failure.ioFailure;
         }
     }
+
     private boolean tryAbandon(UUID attemptId) {
         try {
             return attempts.abandon(attemptId, 1);

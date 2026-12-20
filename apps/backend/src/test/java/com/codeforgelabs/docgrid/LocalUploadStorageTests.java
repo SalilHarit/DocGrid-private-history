@@ -32,9 +32,57 @@ class LocalUploadStorageTests {
         }
     }
 
+    @Test
+    void existingStagingArtifactCannotBeOverwritten(@TempDir Path root)
+            throws Exception {
+
+        var storage = new LocalUploadStorage(root.toString());
+        var objectId = java.util.UUID.randomUUID();
+
+        Path existing = root.resolve(
+                ".upload-" + objectId + ".part");
+
+        Files.writeString(existing, "existing-artifact");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                storage.prepareNewObject(objectId))
+                .isInstanceOf(java.nio.file.FileAlreadyExistsException.class);
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                storage.stage(
+                        new RepeatedBytes(1024), MIB, objectId))
+                .isInstanceOf(java.nio.file.FileAlreadyExistsException.class);
+
+        assertThat(Files.readString(existing))
+                .isEqualTo("existing-artifact");
+    }
+
+    @Test
+    void stagingRecoveryRejectsDirectoryAtExpectedFilePath(
+            @TempDir Path root) throws Exception {
+
+        var storage = new LocalUploadStorage(root.toString());
+        var objectId = java.util.UUID.randomUUID();
+
+        Path unexpected = root.resolve(
+                ".upload-" + objectId + ".part");
+
+        Files.createDirectory(unexpected);
+
+        Path retained = unexpected.resolve("retain.txt");
+        Files.writeString(retained, "retain-for-review");
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                storage.deleteStagedForRecovery(objectId))
+                .isInstanceOf(IOException.class);
+
+        assertThat(Files.readString(retained))
+                .isEqualTo("retain-for-review");
+    }
+
     private long stageAndMeasure(LocalUploadStorage storage, ThreadMXBean allocations, int size) throws IOException {
         long before = allocations.getCurrentThreadAllocatedBytes();
-        try (var staged = storage.stage(new RepeatedBytes(size), 50L * MIB)) {
+        try (var staged = storage.stage(new RepeatedBytes(size), 50L * MIB, java.util.UUID.randomUUID())) {
             long allocated = allocations.getCurrentThreadAllocatedBytes() - before;
             assertThat(staged.size()).isEqualTo(size);
             assertThat(Files.size(staged.path())).isEqualTo(size);
