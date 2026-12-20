@@ -52,14 +52,14 @@ public final class PdfTextProcessor implements DocumentProcessor {
                 deadline.check();
 
                 if (document.isEncrypted()) {
-                    throw new IOException(
+                    throw new InvalidPdf(
                             "Encrypted PDFs are not supported");
                 }
 
                 int pages = document.getNumberOfPages();
 
                 if (pages < 1) {
-                    throw new IOException("PDF contains no pages");
+                    throw new InvalidPdf("PDF contains no pages");
                 }
 
                 if (pages > limits.maxPages()) {
@@ -104,6 +104,9 @@ public final class PdfTextProcessor implements DocumentProcessor {
                         ? new Result(Outcome.OCR_REQUIRED, "")
                         : new Result(Outcome.EXTRACTED, text);
             }
+        } catch (org.apache.pdfbox.pdmodel.encryption.InvalidPasswordException failure) {
+            throw new InvalidPdf(
+                    "Encrypted PDFs are not supported", failure);
         }
     }
 

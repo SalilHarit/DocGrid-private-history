@@ -1286,6 +1286,366 @@ class DocumentUploadTests {
         return request.build();
     }
 
+    @Test
+    void queuedJobCancellationIsIdempotent()
+            throws Exception {
+
+        try (var http = client()) {
+
+            var token = csrf(http);
+            UUID job = createCancellationJob(http, token);
+
+            var first = cancelJob(
+                    http, BASIC, token, job);
+
+            assertThat(first.statusCode())
+                    .as(first.body()).isEqualTo(200);
+
+            assertThat(json.readTree(first.body())
+                    .path("id").asString())
+                    .isEqualTo(job.toString());
+
+            assertThat(json.readTree(first.body())
+                    .path("state").asString())
+                    .isEqualTo("CANCELLED");
+
+            assertThat(first.headers()
+                    .firstValue("Cache-Control")
+                    .orElse(""))
+                    .contains("no-store");
+
+            var repeated = cancelJob(
+                    http, BASIC, token, job);
+
+            assertThat(repeated.statusCode())
+                    .isEqualTo(200);
+
+            assertThat(json.readTree(repeated.body())
+                    .path("state").asString())
+                    .isEqualTo("CANCELLED");
+
+            assertThat(cancellationJobState(job))
+                    .isEqualTo("CANCELLED");
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT attempt_count
+                    FROM docgrid.processing_job
+                    WHERE id = ?
+                    """, Integer.class, job))
+                    .isZero();
+
+            System.out.println(
+                    "HTTP_CANCEL_QUEUED job=" + job
+                    + " repeated=true attempts=0");
+        }
+    }
+
+    @Test
+    void cancellationRejectsAnotherOwner()
+            throws Exception {
+
+        try (var owner = client();
+             var other = client()) {
+
+            var token = csrf(owner);
+            var otherToken = csrf(other, SECOND_BASIC);
+
+            UUID job = createCancellationJob(owner, token);
+
+            var response = cancelJob(
+                    other, SECOND_BASIC, otherToken, job);
+
+            assertThat(response.statusCode())
+                    .as(response.body()).isEqualTo(404);
+
+            assertThat(cancellationJobState(job))
+                    .isEqualTo("QUEUED");
+        }
+    }
+
+    @Test
+    void cancellationRejectsUnknownJob()
+            throws Exception {
+
+        try (var http = client()) {
+
+            var token = csrf(http);
+
+            var response = cancelJob(
+                    http, BASIC, token, UUID.randomUUID());
+
+            assertThat(response.statusCode())
+                    .as(response.body()).isEqualTo(404);
+        }
+    }
+
+    @Test
+    void cancellationRequiresAuthentication()
+            throws Exception {
+
+        try (var owner = client();
+             var anonymous = client()) {
+
+            UUID job = createCancellationJob(
+                    owner, csrf(owner));
+
+            var response = cancelJob(
+                    anonymous, null, null, job);
+
+            assertThat(response.statusCode())
+                    .as(response.body()).isEqualTo(401);
+
+            assertThat(cancellationJobState(job))
+                    .isEqualTo("QUEUED");
+        }
+    }
+
+    @Test
+    void cancellationRequiresCsrfToken()
+            throws Exception {
+
+        try (var http = client()) {
+
+            UUID job = createCancellationJob(
+                    http, csrf(http));
+
+            var response = cancelJob(
+                    http, BASIC, null, job);
+
+            assertThat(response.statusCode())
+                    .as(response.body()).isEqualTo(403);
+
+            assertThat(cancellationJobState(job))
+                    .isEqualTo("QUEUED");
+        }
+    }
+
+    @Test
+    void runningJobCancellationIsCooperative()
+            throws Exception {
+
+        try (var http = client()) {
+
+            var token = csrf(http);
+
+            UUID job = createCancellationJob(http, token);
+            UUID lease = UUID.randomUUID();
+
+            seedCancellationAttempt(job, lease, "RUNNING");
+
+            var response = cancelJob(
+                    http, BASIC, token, job);
+
+            assertThat(response.statusCode())
+                    .as(response.body()).isEqualTo(202);
+
+            assertThat(json.readTree(response.body())
+                    .path("state").asString())
+                    .isEqualTo("CANCEL_REQUESTED");
+
+            var repeated = cancelJob(
+                    http, BASIC, token, job);
+
+            assertThat(repeated.statusCode())
+                    .isEqualTo(202);
+
+            assertThat(cancellationJobState(job))
+                    .isEqualTo("CANCEL_REQUESTED");
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT lease_token
+                    FROM docgrid.processing_job
+                    WHERE id = ?
+                    """, UUID.class, job))
+                    .isEqualTo(lease);
+
+            System.out.println(
+                    "HTTP_CANCEL_RUNNING job=" + job
+                    + " repeated=true leasePreserved=true");
+        }
+    }
+
+    @Test
+    void cancellationRejectsTerminalJobs()
+            throws Exception {
+
+        try (var http = client()) {
+
+            var token = csrf(http);
+
+            for (String state :
+                    java.util.List.of("SUCCEEDED", "FAILED")) {
+
+                UUID job = createCancellationJob(http, token);
+
+                seedCancellationAttempt(
+                        job, UUID.randomUUID(), state);
+
+                var response = cancelJob(
+                        http, BASIC, token, job);
+
+                assertThat(response.statusCode())
+                        .as(response.body()).isEqualTo(409);
+
+                assertThat(cancellationJobState(job))
+                        .isEqualTo(state);
+            }
+        }
+    }
+
+    private UUID createCancellationJob(
+            HttpClient http,
+            tools.jackson.databind.JsonNode token)
+            throws Exception {
+
+        var upload = post(
+                http, "cancellation.pdf",
+                pdf(), BASIC, token);
+
+        assertThat(upload.statusCode())
+                .as(upload.body()).isEqualTo(201);
+
+        String version = json.readTree(upload.body())
+                .path("versionId").asString();
+
+        var response = submitJob(
+                http, BASIC, token,
+                UUID.randomUUID().toString(), version);
+
+        assertThat(response.statusCode())
+                .as(response.body()).isEqualTo(202);
+
+        UUID job = UUID.fromString(
+                json.readTree(response.body())
+                        .path("id").asString());
+
+        assertThat(cancellationJobState(job))
+                .isEqualTo("QUEUED");
+
+        return job;
+    }
+
+    private HttpResponse<String> cancelJob(
+            HttpClient http,
+            String authorization,
+            tools.jackson.databind.JsonNode token,
+            UUID job) throws Exception {
+
+        var request = HttpRequest.newBuilder(
+                url("/api/v1/jobs/" + job + "/cancel"))
+                .timeout(Duration.ofSeconds(10))
+                .POST(HttpRequest.BodyPublishers.noBody());
+
+        if (authorization != null) {
+
+            request.header("Authorization", authorization);
+        }
+
+        if (token != null) {
+
+            request.header(
+                    token.path("headerName").asString(),
+                    token.path("token").asString());
+        }
+
+        return http.send(
+                request.build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private String cancellationJobState(UUID job) {
+
+        return jdbc.queryForObject("""
+                SELECT state
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, String.class, job);
+    }
+
+    private void seedCancellationAttempt(
+            UUID job, UUID token, String state)
+            throws Exception {
+
+        assertThat(jdbc.queryForObject(
+                "SELECT current_database()", String.class))
+                .isEqualTo("docgrid_test");
+
+        boolean running = state.equals("RUNNING");
+
+        try (var connection = dataSource.getConnection()) {
+
+            connection.setAutoCommit(false);
+
+            try {
+
+                try (var statement =
+                        connection.prepareStatement("""
+                        UPDATE docgrid.processing_job
+                        SET state = ?,
+                            attempt_count = 1,
+                            lease_token = ?,
+                            lease_until = CASE WHEN ?
+                                THEN clock_timestamp()
+                                    + interval '60 seconds'
+                                ELSE NULL END,
+                            result_key = ?,
+                            error_code = ?,
+                            updated_at = clock_timestamp()
+                        WHERE id = ?
+                          AND state = 'QUEUED'
+                        """)) {
+
+                    statement.setString(1, state);
+                    statement.setObject(
+                            2, running ? token : null);
+                    statement.setBoolean(3, running);
+
+                    statement.setString(4,
+                            state.equals("SUCCEEDED")
+                                ? "fixture/" + job
+                                : null);
+
+                    statement.setString(5,
+                            state.equals("FAILED")
+                                ? "INVALID_PDF"
+                                : null);
+
+                    statement.setObject(6, job);
+
+                    assertThat(statement.executeUpdate())
+                            .isEqualTo(1);
+                }
+
+                try (var statement =
+                        connection.prepareStatement("""
+                        INSERT INTO docgrid.job_attempt
+                            (id, job_id, attempt_no,
+                             worker_id, outcome, ended_at)
+                        VALUES (?, ?, 1, 'http-fixture', ?,
+                            CASE WHEN ? THEN NULL
+                                 ELSE clock_timestamp() END)
+                        """)) {
+
+                    statement.setObject(1, token);
+                    statement.setObject(2, job);
+                    statement.setString(3, state);
+                    statement.setBoolean(4, running);
+
+                    assertThat(statement.executeUpdate())
+                            .isEqualTo(1);
+                }
+
+                connection.commit();
+
+            } catch (Exception | AssertionError failure) {
+
+                connection.rollback();
+
+                throw failure;
+            }
+        }
+    }
+
     private static HttpClient client() {
         return HttpClient.newBuilder().cookieHandler(new CookieManager())
                 .connectTimeout(Duration.ofSeconds(5)).build();

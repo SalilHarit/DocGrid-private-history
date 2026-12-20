@@ -38,5 +38,16 @@ public interface DocumentProcessor {
         }
     }
 
+    final class InvalidPdf extends IOException {
+
+        public InvalidPdf(String message) {
+            super(message);
+        }
+
+        public InvalidPdf(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
     Result process(Path file, Limits limits) throws IOException;
 }

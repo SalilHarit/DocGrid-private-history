@@ -97,3 +97,165 @@ upload-failure compensation.
 
 Never blindly retry a failed or timed-out upload:
 the previous request may have committed successfully.
+
+## Durable background job execution (DG-011)
+
+### Enable scheduling
+
+Background job execution is disabled by default.
+
+For the development profile, append the following application
+argument to the existing launch command:
+
+    --docgrid.jobs.enabled=true
+
+Do not expose development authentication externally.
+
+### Configuration
+
+| Property | Default |
+|---|---|
+| docgrid.jobs.enabled | false |
+| docgrid.jobs.workers | 2 |
+| docgrid.extraction.slots | 2 |
+| docgrid.jobs.dispatch-interval | 500ms |
+| docgrid.jobs.recovery-interval | 5s |
+| docgrid.jobs.recovery-batch | 16 |
+| docgrid.jobs.heartbeat-interval | 15s |
+
+The current implementation uses a 60-second job lease.
+
+Synchronous extraction and asynchronous jobs share
+extraction capacity within the same application JVM.
+
+Increasing worker count does not automatically increase
+throughput. PDF processing, heap consumption, filesystem
+operations and database connection contention must be measured.
+
+Capacity limits are process-local, not cluster-wide.
+
+### Job lifecycle
+
+QUEUED -> RUNNING -> SUCCEEDED
+
+Retryable failures may transition through RETRY_WAIT.
+Exhausted retries and permanent failures transition to FAILED.
+
+Queued and retry-wait jobs can be cancelled immediately.
+Running jobs transition through CANCEL_REQUESTED.
+
+Cancellation is cooperative and does not forcibly interrupt
+arbitrary parser or filesystem operations.
+
+### Inspect durable jobs
+
+Use an authorized database account for read-only diagnostics.
+
+    SELECT id, state, attempt_count, max_attempts,
+           lease_until, next_run_at, updated_at
+    FROM docgrid.processing_job
+    WHERE state IN (
+        'QUEUED',
+        'RUNNING',
+        'RETRY_WAIT',
+        'CANCEL_REQUESTED'
+    )
+    ORDER BY updated_at, id;
+
+Inspect attempt history:
+
+    SELECT job_id, attempt_no, worker_id,
+           outcome, started_at, ended_at
+    FROM docgrid.job_attempt
+    ORDER BY started_at DESC
+    LIMIT 100;
+
+Inspect expired leases:
+
+    SELECT id, state, attempt_count, lease_until
+    FROM docgrid.processing_job
+    WHERE state IN ('RUNNING', 'CANCEL_REQUESTED')
+      AND lease_until <= clock_timestamp();
+
+Do not manually overwrite lease tokens or reset job states.
+
+### Saturation
+
+Queued work during worker saturation is expected.
+
+Investigate sustained queue growth using:
+
+- Available worker and extraction capacity.
+- Database connection availability and lock contention.
+- JVM heap and garbage collection.
+- PDF complexity and input sizes.
+- Filesystem capacity and latency.
+- Retry frequency and expired leases.
+
+Do not increase concurrency without measuring these resources.
+
+### Crash recovery
+
+Restart the application with scheduling enabled.
+
+Expired attempts become eligible for recovery according
+to their committed state and remaining retry budget.
+
+The replacement attempt receives a new lease token.
+
+The old attempt must not become authoritative after
+ownership has changed.
+
+Two controlled JVM termination experiments recovered
+in approximately 59.2 seconds with the default lease.
+
+These observations are not a recovery-time SLA.
+
+### Result authority
+
+Result artifacts are stored under:
+
+    job-results/{jobId}/{leaseToken}/result.json
+
+The committed processing_job.result_key is authoritative.
+
+The existence of a result file does not establish
+successful job completion.
+
+Stale or failed attempts may leave unreferenced artifacts.
+Automatic orphan-result reconciliation is not implemented.
+
+Preserve uncertain artifacts until reviewed.
+Do not delete files solely because their lease has expired.
+
+### Shutdown and rollback
+
+Prefer normal application shutdown.
+
+The dispatcher and recovery scheduler stop before the
+executor drains accepted work. Lease renewal remains
+available during the intended worker-drain sequence.
+
+Shutdown waiting periods are bounded, but arbitrary blocked
+operations may outlive those periods.
+
+To disable background scheduling, restart without the
+enable argument or explicitly set docgrid.jobs.enabled=false.
+
+Disabling scheduling does not cancel persisted jobs.
+
+Do not rewrite applied Flyway migrations.
+
+Application rollback across V7 requires compatibility
+review, worker quiescence and preservation of job history.
+
+### Deferred operational guarantees
+
+- Cluster-wide concurrency quotas.
+- Sustained throughput and resource benchmarks.
+- Independent worker deployment.
+- Hard parser execution deadlines.
+- Automatic orphan-result reconciliation.
+- Power-loss durability verification.
+- Production authentication and deployment.
+- Exactly-once execution.

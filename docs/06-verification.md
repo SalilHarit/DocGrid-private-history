@@ -185,3 +185,25 @@ Build duration: 92 seconds.
 
 FR-007 and NFR-02 remain partially verified.
 Clean committed-head verification remains required.
+
+## DG-011 job lifecycle verification
+
+Development-scope T06 verification passed on 2026-12-20.
+
+The consolidated regression passed 257 tests across 30
+classes with no failures, errors or skips.
+
+Build duration: 189.308 seconds.
+
+Coverage includes concurrent claims, bounded admission,
+lease renewal, stale-worker fencing, retries, cancellation,
+attempt-specific results and actual JVM crash recovery.
+
+The consolidated crash experiment recovered in 59254 ms.
+The earlier targeted experiment recovered in 59169 ms.
+
+See [DG-011 review](dg011-job-lifecycle-review.md)
+for experimental details and limitations.
+
+NFR-02 remains partially verified.
+Committed-head verification and owner acceptance are pending.

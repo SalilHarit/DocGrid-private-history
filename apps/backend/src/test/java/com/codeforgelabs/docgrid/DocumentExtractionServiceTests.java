@@ -8,6 +8,7 @@ import static org.mockito.Mockito.when;
 import com.codeforgelabs.docgrid.document.application.DocumentExtractionService;
 import com.codeforgelabs.docgrid.document.application.DocumentReadService;
 import com.codeforgelabs.docgrid.processing.DocumentProcessor;
+import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -70,7 +71,7 @@ class DocumentExtractionServiceTests {
                 100,
                 1024,
                 30,
-                1);
+                new ExtractionCapacity(1));
 
         try (var executor = Executors.newSingleThreadExecutor()) {
 
@@ -139,7 +140,7 @@ class DocumentExtractionServiceTests {
                 100,
                 1024,
                 30,
-                1);
+                new ExtractionCapacity(1));
 
         expectStatus(() -> service.extract("owner", id), 422);
 
@@ -153,6 +154,334 @@ class DocumentExtractionServiceTests {
         assertThat(calls.get()).isEqualTo(2);
 
         assertThat(temporary.get()).doesNotExist();
+    }
+
+    @Test
+    void reservedCapacityBlocksSynchronousExtraction() {
+
+        UUID id = UUID.randomUUID();
+
+        var capacity = new ExtractionCapacity(1);
+        var documents = mock(DocumentReadService.class);
+
+        when(documents.download("owner", id))
+                .thenAnswer(invocation -> original());
+
+        var calls = new AtomicInteger();
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+                    calls.incrementAndGet();
+                    return result();
+                },
+                100, 1024, 30, capacity);
+
+        try (var reservation =
+                     capacity.tryReserve().orElseThrow()) {
+
+            expectStatus(() -> service.extract("owner", id), 503);
+
+            assertThat(calls.get()).isZero();
+            assertThat(capacity.availablePermits()).isZero();
+        }
+
+        assertThat(service.extract("owner", id).outcome())
+                .isEqualTo(DocumentProcessor.Outcome.EXTRACTED);
+
+        assertThat(calls.get()).isEqualTo(1);
+        assertThat(capacity.availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    @Timeout(20)
+    void synchronousExecutionBlocksBackgroundReservation()
+            throws Exception {
+
+        UUID id = UUID.randomUUID();
+
+        var capacity = new ExtractionCapacity(1);
+        var documents = mock(DocumentReadService.class);
+
+        when(documents.download("owner", id))
+                .thenAnswer(invocation -> original());
+
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+
+                    entered.countDown();
+
+                    try {
+                        if (!release.await(5, TimeUnit.SECONDS)) {
+                            throw new IOException("Fixture timeout");
+                        }
+                    } catch (InterruptedException failure) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(failure);
+                    }
+
+                    return result();
+                },
+                100, 1024, 30, capacity);
+
+        try (var executor = Executors.newSingleThreadExecutor()) {
+
+            var running = executor.submit(() ->
+                    service.extract("owner", id));
+
+            try {
+
+                assertThat(entered.await(5, TimeUnit.SECONDS))
+                        .isTrue();
+
+                assertThat(capacity.tryReserve()).isEmpty();
+                assertThat(capacity.availablePermits()).isZero();
+
+            } finally {
+                release.countDown();
+            }
+
+            assertThat(running.get(5, TimeUnit.SECONDS).outcome())
+                    .isEqualTo(DocumentProcessor.Outcome.EXTRACTED);
+        }
+
+        assertThat(capacity.availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    void reservedExecutionDoesNotAcquireSecondPermit() {
+
+        UUID document = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        UUID workspace = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+
+        var capacity = new ExtractionCapacity(1);
+        var documents = mock(DocumentReadService.class);
+
+        when(documents.downloadVersion(
+                document, version, workspace, owner))
+                .thenAnswer(invocation -> original());
+
+        var calls = new AtomicInteger();
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+
+                    assertThat(capacity.availablePermits()).isZero();
+
+                    calls.incrementAndGet();
+
+                    return result();
+                },
+                100, 1024, 30, capacity);
+
+        try (var reservation =
+                     capacity.tryReserve().orElseThrow()) {
+
+            var extraction = service.extractReservedVersion(
+                    document, version, workspace, owner, reservation);
+
+            assertThat(extraction.outcome())
+                    .isEqualTo(DocumentProcessor.Outcome.EXTRACTED);
+
+            assertThat(extraction.documentId()).isEqualTo(document);
+
+            assertThat(calls.get()).isEqualTo(1);
+
+            assertThat(capacity.availablePermits()).isEqualTo(1);
+
+            assertThatThrownBy(() ->
+                    service.extractReservedVersion(
+                            document, version, workspace,
+                            owner, reservation))
+                    .isInstanceOf(IllegalStateException.class);
+        }
+
+        assertThat(capacity.availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    void reservedProcessingFailureRestoresCapacityAndDeletesInput() {
+
+        UUID document = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        UUID workspace = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+
+        var capacity = new ExtractionCapacity(1);
+        var documents = mock(DocumentReadService.class);
+
+        when(documents.downloadVersion(
+                document, version, workspace, owner))
+                .thenAnswer(invocation -> original());
+
+        var temporary = new AtomicReference<Path>();
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+
+                    temporary.set(file);
+
+                    throw new DocumentProcessor.PolicyExceeded(
+                            "Injected policy failure");
+                },
+                100, 1024, 30, capacity);
+
+        try (var reservation =
+                     capacity.tryReserve().orElseThrow()) {
+
+            expectStatus(() ->
+                    service.extractReservedVersion(
+                            document, version, workspace,
+                            owner, reservation), 422);
+
+            assertThat(temporary.get()).isNotNull();
+            assertThat(temporary.get()).doesNotExist();
+
+            assertThat(capacity.availablePermits()).isEqualTo(1);
+        }
+
+        assertThat(capacity.availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    void reservedVersionLookupFailureRestoresCapacity() {
+
+        UUID document = UUID.randomUUID();
+        UUID version = UUID.randomUUID();
+        UUID workspace = UUID.randomUUID();
+        UUID owner = UUID.randomUUID();
+
+        var capacity = new ExtractionCapacity(1);
+        var documents = mock(DocumentReadService.class);
+
+        when(documents.downloadVersion(
+                document, version, workspace, owner))
+                .thenThrow(new ResponseStatusException(
+                        org.springframework.http.HttpStatus.NOT_FOUND));
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+                    throw new AssertionError(
+                            "Processor must not execute");
+                },
+                100, 1024, 30, capacity);
+
+        try (var reservation =
+                     capacity.tryReserve().orElseThrow()) {
+
+            expectStatus(() ->
+                    service.extractReservedVersion(
+                            document, version, workspace,
+                            owner, reservation), 404);
+
+            assertThat(capacity.availablePermits()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void rejectsForeignCapacityReservation() {
+
+        UUID id = UUID.randomUUID();
+
+        var capacity = new ExtractionCapacity(1);
+        var foreign = new ExtractionCapacity(1);
+
+        var documents = mock(DocumentReadService.class);
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+                    throw new AssertionError(
+                            "Processor must not execute");
+                },
+                100, 1024, 30, capacity);
+
+        try (var reservation =
+                     foreign.tryReserve().orElseThrow()) {
+
+            assertThatThrownBy(() ->
+                    service.extractReservedVersion(
+                            id, id, id, id, reservation))
+                    .isInstanceOf(IllegalArgumentException.class);
+
+            assertThat(capacity.availablePermits()).isEqualTo(1);
+            assertThat(foreign.availablePermits()).isZero();
+
+            org.mockito.Mockito.verifyNoInteractions(documents);
+        }
+
+        assertThat(foreign.availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectsExtractionInsideActiveTransaction() {
+
+        UUID id = UUID.randomUUID();
+
+        var capacity = new ExtractionCapacity(1);
+        var documents = mock(DocumentReadService.class);
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+                    throw new AssertionError(
+                            "Processor must not execute");
+                },
+                100, 1024, 30, capacity);
+
+        boolean previous =
+                org.springframework.transaction.support
+                        .TransactionSynchronizationManager
+                        .isActualTransactionActive();
+
+        try {
+
+            org.springframework.transaction.support
+                    .TransactionSynchronizationManager
+                    .setActualTransactionActive(true);
+
+            assertThatThrownBy(() ->
+                    service.extract("owner", id))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("outside a database transaction");
+
+            assertThatThrownBy(() ->
+                    service.extractVersion(id, id, id, id))
+                    .isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("outside a database transaction");
+
+            try (var reservation =
+                         capacity.tryReserve().orElseThrow()) {
+
+                assertThatThrownBy(() ->
+                        service.extractReservedVersion(
+                                id, id, id, id, reservation))
+                        .isInstanceOf(IllegalStateException.class)
+                        .hasMessageContaining(
+                                "outside a database transaction");
+
+                assertThat(capacity.availablePermits()).isEqualTo(1);
+            }
+
+            org.mockito.Mockito.verifyNoInteractions(documents);
+
+        } finally {
+
+            org.springframework.transaction.support
+                    .TransactionSynchronizationManager
+                    .setActualTransactionActive(previous);
+        }
+
+        assertThat(capacity.availablePermits()).isEqualTo(1);
     }
 
     private static DocumentReadService.Download original() {

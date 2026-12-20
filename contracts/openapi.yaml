@@ -281,7 +281,9 @@ paths:
       description: >
         Submit a durable extraction job. Returns only after transaction
         commit. Identical requests using the same scoped key return
-        the existing job. Execution is deferred to DG-011.
+        the existing job. Background execution occurs when job scheduling
+        is enabled. Replays return the existing job's committed status,
+        which may have advanced since the original submission.
       parameters:
       - name: Idempotency-Key
         in: header
@@ -352,6 +354,55 @@ paths:
         '503':
           description: Database unavailable
 
+  /api/v1/jobs/{id}/cancel:
+    post:
+      operationId: cancelJob
+      description: >
+        Cancel an owner-scoped job. Queued and retry-wait jobs
+        are cancelled immediately. Running jobs enter cooperative
+        cancellation. Repeated cancellation requests preserve
+        the cancellation state. Successfully completed and failed
+        jobs cannot be cancelled.
+      security:
+      - devBasic: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: X-CSRF-TOKEN
+        in: header
+        required: true
+        schema:
+          type: string
+      responses:
+        '200':
+          description: Job cancelled or already cancelled
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobCancellation'
+        '202':
+          description: Cooperative cancellation requested
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobCancellation'
+        '400':
+          description: Invalid job identity
+        '401':
+          description: Authentication required
+        '403':
+          description: Missing or invalid CSRF token
+        '404':
+          description: Job not found or inaccessible
+        '409':
+          description: Job cannot be cancelled
+        '503':
+          description: Cancellation temporarily unavailable
+
 components:
   securitySchemes:
     devBasic:
@@ -368,6 +419,17 @@ components:
         type:
           type: string
           enum: [EXTRACT_TEXT]
+    JobCancellation:
+      type: object
+      required: [id, state]
+      properties:
+        id:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [CANCEL_REQUESTED, CANCELLED]
+
     JobStatus:
       type: object
       required:
@@ -395,7 +457,14 @@ components:
           type: string
         state:
           type: string
-          enum: [QUEUED]
+          enum:
+          - QUEUED
+          - RUNNING
+          - RETRY_WAIT
+          - CANCEL_REQUESTED
+          - SUCCEEDED
+          - FAILED
+          - CANCELLED
         attemptCount:
           type: integer
           minimum: 0
