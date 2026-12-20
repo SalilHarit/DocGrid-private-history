@@ -4,7 +4,7 @@ Create issue from backlog ID; branch `feature/DG-xxx-short-name` or `fix/DG-xxx-
 
 ## Main branch
 
-Open pull requests from ticket branches into `main`. Apply this rule manually while GitHub branch protection is unavailable on the private repository. For M01 backend changes, run `scripts/verify-backend.ps1` from a clean checkout of the PR head and record the commit and result on the pull request. For documentation-only changes, record the applicable local checks.
+Open pull requests from ticket branches into `main`. Apply this rule manually unless equivalent GitHub branch protection is configured and verified. For M01 backend changes, run `scripts/verify-backend.ps1` from a clean checkout of the PR head and record the commit and result on the pull request. For documentation-only changes, record the applicable local checks.
 
 ## Standing PR pre-approval
 
@@ -32,3 +32,17 @@ Keep one review note per ticket and link it from the issue or pull request. Use 
 For material approved for public release, prepare a standalone note with enough context for someone outside the project. State what is implemented and what is proposed. Share only the approved scope and review the final text, diagrams, links and attachments for private code, data, credentials or internal details.
 
 End each public note with one or two concrete review questions and link to the [public DocGrid Issues](https://github.com/SalilHarit/DocGrid/issues) for feedback. Record actionable feedback and the resulting decision in the ticket's review note. Apply changes to scope, contracts or architecture through the project's existing review process.
+
+## Hosted backend CI
+
+Backend-affecting pull requests require clean-checkout local verification and successful hosted Backend CI for the current PR head.
+
+Failed, cancelled, missing or superseded required checks are insufficient for approval.
+
+After an approved merge, verify the resulting main revision through hosted CI.
+
+CI does not replace architecture review, owner approval or existing contribution rules.
+
+Workflow changes remain outside standing approval for mechanical documentation changes.
+
+Use synthetic fixtures. Never publish production credentials, customer documents or sensitive diagnostics in CI artifacts.

@@ -28,7 +28,7 @@ DG-005 covers the clean build and PostgreSQL migration portion of T14 for NFR-05
 
 ```mermaid
 flowchart LR
-    GitHub["Private GitHub PR"]
+    GitHub["GitHub PR"]
     subgraph Local["Windows developer machine"]
         Verify["PowerShell verifier"]
         Gradle["Pinned Gradle Wrapper"]
@@ -119,3 +119,39 @@ power-loss durability, cross-process locking or production
 readiness. Clean committed-head verification remains required.
 
 Normative M04 T05 and T06 remain unchanged.
+
+## Hosted backend verification (DG-005 follow-up)
+
+This follow-up extends T14 and NFR-05 without changing existing milestone acceptance boundaries.
+
+The workflow uses Ubuntu 24.04, Java 21, Docker and the shared portable verifier.
+
+- Verify the Gradle wrapper checksum and pinned distribution checksum.
+- Disable build-output caching and explicitly rerun Gradle tasks.
+- Record the exact checked-out revision and execution environment.
+- Reject missing reports, zero tests, failures, errors and skipped tests.
+- Retain generated HTML and JUnit XML reports for seven days.
+- Use SHA-pinned actions and read-only repository permissions.
+- Disable persistent checkout credentials and PR cache writes.
+
+PR verification checks the exact PR head rather than the synthetic merge revision. Main-branch verification checks the merged revision.
+
+### Initial acceptance evidence
+
+Windows regression on 2026-12-20 at commit `8b58f07f64834db0592d884ecd63e84391ebe0ef`:
+
+| Metric | Result |
+|---|---:|
+| Test classes | 13 |
+| Tests | 70 |
+| Failures | 0 |
+| Errors | 0 |
+| Skipped | 0 |
+| Gradle tasks executed | 9/9 |
+| Elapsed seconds | 57.97 |
+
+Hosted Linux verification and controlled failure propagation remain pending.
+
+The initial test count is an acceptance baseline, not a permanent test-count limit.
+
+CI does not establish deployment readiness, vulnerability scanning, production recovery guarantees or independent review.
