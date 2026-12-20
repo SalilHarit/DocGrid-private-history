@@ -142,7 +142,7 @@ for inspection, incident handling and offline reconciliation.
 
 ## Engineering milestone status
 
-M01 and M02 accepted. M03 authorized.
+M01 through M03 accepted. M04 authorized.
 
 See [M02 milestone closure](docs/m02-owner-closure.md)
 for verification evidence and remaining limitations.
@@ -155,4 +155,4 @@ with authentication, CSRF protection and owner-scoped access.
 The response contains native text or an OCR_REQUIRED outcome.
 See [DG-009 implementation and verification](docs/dg009-pdf-text-extraction-review.md).
 
-M03 owner acceptance remains pending.
+M03 accepted. See docs/m03-owner-closure.md.

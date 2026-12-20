@@ -6,7 +6,7 @@ Scope: M03 / FR-005 / T04 / partial NFR-01.
 
 Base revision: 26542a0.
 
-Status: Implementation verified; owner acceptance pending.
+Status: Owner approved on 2026-12-20. M03 closed.
 
 ## Design
 
