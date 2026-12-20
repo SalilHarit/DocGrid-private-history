@@ -1,6 +1,6 @@
 requirement,tests,tickets,status,evidence
 FR-001,T01,DG-007,Verified,DocumentUploadTests verifies authenticated PDF upload and invalid file responses
-FR-002,T01 T03,DG-007,Verified,Existing upload integrity and staging allocation tests | V2-V5 migration tests | M02 durable recovery remediation verified within local development scope | 70-test regression recorded in docs/m02-upload-recovery-review.md | Selected JVM crash-restart window verified | 71-test regression and five targeted repetitions passed | Natural lease expiry and production durability pending
+FR-002,T01 T03,DG-007,Verified,Existing upload integrity and staging allocation tests | V2-V5 migration tests | M02 durable recovery remediation verified within local development scope | 70-test regression recorded in docs/m02-upload-recovery-review.md | Selected JVM crash-restart window verified | 71-test regression and five targeted repetitions passed | Isolated cross-JVM file locking verified | 73-test regression and five lock-test repetitions passed | Natural lease expiry and production durability pending
 FR-003,T02,DG-008,Verified,DocumentUploadTests covers owner-scoped lists counts details and exact original download
 FR-004,T02,DG-008,Verified,DocumentUploadTests covers saved duplicate status across owners and workspace isolation
 FR-005,T04,DG-009,Not tested,
