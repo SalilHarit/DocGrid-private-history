@@ -156,3 +156,14 @@ of 15-16 MiB across approximately 1-49 MiB PDF fixtures.
 The full regression passed 80 tests with no failures, errors
 or skips. See dg007-upload-review.md for measurements,
 reproduction commands and experimental limitations.
+
+## M03 native text extraction verification
+
+DG-009 implements FR-005/T04 within the development scope.
+
+Native extraction, OCR-required classification, page and output
+limits, cooperative deadlines, owner authorization, saturation
+and temporary-file cleanup have supporting test evidence.
+
+Full regression: 97 tests passed without failures, errors or skips.
+See dg009-pdf-text-extraction-review.md for timing and limitations.

@@ -53,7 +53,8 @@ import tools.jackson.databind.json.JsonMapper;
         "DOCGRID_DEV_SECOND_USER=second-fixture",
         "DOCGRID_DEV_SECOND_PASSWORD=local-second-fixture",
         "spring.servlet.multipart.max-file-size=1MB",
-        "spring.servlet.multipart.max-request-size=2MB"
+        "spring.servlet.multipart.max-request-size=2MB",
+        "docgrid.extraction.max-text-bytes=128"
 })
 class DocumentUploadTests {
     private static final String BASIC = "Basic " + Base64.getEncoder().encodeToString(
@@ -971,6 +972,293 @@ class DocumentUploadTests {
             } finally {
                 release.countDown();
             }
+        }
+    }
+
+    @Test
+    void extractsNativeTextThroughAuthenticatedApi() throws Exception {
+
+        try (var alice = client()) {
+
+            var token = csrf(alice);
+
+            var uploaded = upload(
+                    alice,
+                    textPdf("Native extraction works", 1),
+                    BASIC,
+                    token);
+
+            String id = uploaded.path("id").asString();
+
+            var response = extractText(alice, id, BASIC, token);
+
+            assertThat(response.statusCode())
+                    .as(response.body())
+                    .isEqualTo(200);
+
+            var result = json.readTree(response.body());
+
+            assertThat(result.path("documentId").asString())
+                    .isEqualTo(id);
+
+            assertThat(result.path("outcome").asString())
+                    .isEqualTo("EXTRACTED");
+
+            assertThat(result.path("text").asString().strip())
+                    .isEqualTo("Native extraction works");
+
+            assertThat(response.headers()
+                    .firstValue("Cache-Control").orElse(""))
+                    .contains("no-store");
+        }
+    }
+
+    @Test
+    void returnsOcrRequiredForImageOnlyPdf() throws Exception {
+
+        var image = new java.awt.image.BufferedImage(
+                100, 40,
+                java.awt.image.BufferedImage.TYPE_INT_RGB);
+
+        var graphics = image.createGraphics();
+
+        try {
+            graphics.drawString("Scanned", 10, 20);
+        } finally {
+            graphics.dispose();
+        }
+
+        byte[] pdfBytes;
+
+        try (var document = new PDDocument();
+             var output = new ByteArrayOutputStream()) {
+
+            var page = new PDPage();
+            document.addPage(page);
+
+            var embedded =
+                    org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory
+                            .createFromImage(document, image);
+
+            try (var content =
+                    new org.apache.pdfbox.pdmodel.PDPageContentStream(
+                            document, page)) {
+
+                content.drawImage(embedded, 50, 600);
+            }
+
+            document.save(output);
+            pdfBytes = output.toByteArray();
+        }
+
+        try (var alice = client()) {
+
+            var token = csrf(alice);
+
+            var uploaded = upload(
+                    alice, pdfBytes, BASIC, token);
+
+            var response = extractText(
+                    alice,
+                    uploaded.path("id").asString(),
+                    BASIC,
+                    token);
+
+            assertThat(response.statusCode())
+                    .as(response.body()).isEqualTo(200);
+
+            var result = json.readTree(response.body());
+
+            assertThat(result.path("outcome").asString())
+                    .isEqualTo("OCR_REQUIRED");
+
+            assertThat(result.path("text").asString())
+                    .isEmpty();
+        }
+    }
+
+    @Test
+    void extractionEnforcesOwnershipAuthenticationAndCsrf()
+            throws Exception {
+
+        try (var alice = client();
+             var bob = client();
+             var anonymous = client()) {
+
+            var aliceToken = csrf(alice);
+            var bobToken = csrf(bob, SECOND_BASIC);
+
+            var uploaded = upload(
+                    alice, textPdf("Private text", 1),
+                    BASIC, aliceToken);
+
+            String id = uploaded.path("id").asString();
+
+            assertThat(extractText(
+                    bob, id, SECOND_BASIC, bobToken)
+                    .statusCode()).isEqualTo(404);
+
+            assertThat(extractText(
+                    alice, UUID.randomUUID().toString(),
+                    BASIC, aliceToken)
+                    .statusCode()).isEqualTo(404);
+
+            assertThat(extractText(
+                    anonymous, id, null, null)
+                    .statusCode()).isEqualTo(401);
+
+            assertThat(extractText(
+                    alice, id, BASIC, null)
+                    .statusCode()).isEqualTo(403);
+        }
+    }
+
+    @Test
+    void extractionRejectsPageAndOutputLimits() throws Exception {
+
+        try (var alice = client()) {
+
+            var token = csrf(alice);
+
+            var tooManyPages = upload(
+                    alice, textPdf("Page limit", 101),
+                    BASIC, token);
+
+            assertThat(extractText(
+                    alice,
+                    tooManyPages.path("id").asString(),
+                    BASIC,
+                    token).statusCode()).isEqualTo(422);
+
+            var tooMuchText = upload(
+                    alice, textPdf("abcdefghij ".repeat(30), 1),
+                    BASIC, token);
+
+            assertThat(extractText(
+                    alice,
+                    tooMuchText.path("id").asString(),
+                    BASIC,
+                    token).statusCode()).isEqualTo(422);
+        }
+    }
+
+    @Test
+    void extractionDistinguishesMissingAndMalformedOriginals()
+            throws Exception {
+
+        try (var alice = client(); var bob = client()) {
+
+            var token = csrf(alice);
+            var bobToken = csrf(bob, SECOND_BASIC);
+
+            byte[] bytes = textPdf("Original text", 1);
+
+            var uploaded = upload(alice, bytes, BASIC, token);
+
+            String id = uploaded.path("id").asString();
+
+            Path original = root().resolve(
+                    storageKey(UUID.fromString(id)));
+
+            Path backup = original.resolveSibling("original.backup");
+
+            Files.move(original, backup);
+
+            try {
+
+                assertThat(extractText(alice, id, BASIC, token)
+                        .statusCode()).isEqualTo(503);
+
+                assertThat(extractText(bob, id, SECOND_BASIC, bobToken)
+                        .statusCode()).isEqualTo(404);
+
+            } finally {
+
+                Files.move(backup, original);
+            }
+
+            // Preserve file length so storage validation passes.
+            // The processor must reject the malformed content.
+            byte[] malformed = new byte[bytes.length];
+
+            java.util.Arrays.fill(malformed, (byte) 'x');
+
+            Files.write(original, malformed);
+
+            try {
+
+                assertThat(extractText(alice, id, BASIC, token)
+                        .statusCode()).isEqualTo(422);
+
+            } finally {
+
+                Files.write(original, bytes);
+            }
+
+            assertThat(extractText(alice, id, BASIC, token)
+                    .statusCode()).isEqualTo(200);
+        }
+    }
+
+    private HttpResponse<String> extractText(
+            HttpClient client,
+            String id,
+            String authorization,
+            JsonNode csrf) throws Exception {
+
+        var request = HttpRequest.newBuilder(
+                        url("/api/v1/documents/" + id + "/extract-text"))
+                .timeout(Duration.ofSeconds(40))
+                .POST(HttpRequest.BodyPublishers.noBody());
+
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
+
+        if (csrf != null) {
+
+            request.header(
+                    csrf.path("headerName").asString(),
+                    csrf.path("token").asString());
+        }
+
+        return client.send(
+                request.build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static byte[] textPdf(String text, int pages)
+            throws IOException {
+
+        try (var document = new PDDocument();
+             var output = new ByteArrayOutputStream()) {
+
+            for (int i = 0; i < pages; i++) {
+
+                var page = new PDPage();
+                document.addPage(page);
+
+                try (var content =
+                        new org.apache.pdfbox.pdmodel.PDPageContentStream(
+                                document, page)) {
+
+                    content.beginText();
+
+                    content.setFont(
+                            new org.apache.pdfbox.pdmodel.font.PDType1Font(
+                                    org.apache.pdfbox.pdmodel.font.Standard14Fonts
+                                            .FontName.HELVETICA),
+                            12);
+
+                    content.newLineAtOffset(50, 700);
+                    content.showText(text);
+                    content.endText();
+                }
+            }
+
+            document.save(output);
+
+            return output.toByteArray();
         }
     }
 
