@@ -144,3 +144,15 @@ remain unverified.
 Clean committed-head verification remains required.
 
 Normative M04 T05 and T06 remain unchanged.
+
+## M02 upload memory scaling verification
+
+UploadMemoryScalingTests supplies controlled end-to-end JVM
+heap measurements for FR-002/T01.
+
+Two independent executions observed median additional heap
+of 15-16 MiB across approximately 1-49 MiB PDF fixtures.
+
+The full regression passed 80 tests with no failures, errors
+or skips. See dg007-upload-review.md for measurements,
+reproduction commands and experimental limitations.

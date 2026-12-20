@@ -27,3 +27,67 @@ For reconciliation, stop uploads and compare generated object directories agains
 The local verifier exercises Flyway, table constraints, runtime grants, and multipart limits. The HTTP integration tests use real PostgreSQL and temporary private storage. They check byte-for-byte integrity, rejection paths, and cleanup after injected storage and database failures. A controlled test on Temurin compares heap allocations on the staging thread for 1 MiB and 32 MiB streams. End-to-end server and parser memory measurements remain part of workload benchmarking. See [verification cases T01 and T03](06-verification.md).
 
 For the independent exercise, explain how you would tell whether a timed-out upload committed before deciding whether an original can be quarantined.
+
+## End-to-end upload memory scaling
+
+Date: 2026-12-20
+
+Scope: DG-007 / M02 / FR-002 / T01.
+
+Base revision: 117eefb.
+
+UploadMemoryScalingTests starts an independent Spring Boot JVM
+with a fixed 256 MiB heap and disposable PostgreSQL.
+The HTTP client streams synthetic PDFs from disk.
+
+The experiment controls page count and PDF structure while
+varying the uncompressed content stream size. It performs one
+warm-up upload followed by three measurements per size.
+JMX samples application heap usage during each upload.
+
+All uploads returned HTTP 201 with the expected SHA-256
+and byte count.
+
+| PDF size | Run 1 median heap delta | Run 2 median heap delta | Run 1 median latency | Run 2 median latency |
+|---|---:|---:|---:|---:|
+| 1 MiB | 15 MiB | 15 MiB | 84 ms | 81 ms |
+| 10 MiB | 16 MiB | 15 MiB | 122 ms | 129 ms |
+| 25 MiB | 16 MiB | 15 MiB | 191 ms | 203 ms |
+| 49 MiB | 16 MiB | 16 MiB | 317 ms | 314 ms |
+
+Across the two executions, measured non-warm-up heap deltas
+ranged from 15 to 17 MiB. Post-GC heap remained approximately
+27 to 29 MiB.
+
+The observations support the FR-002 controlled memory-scaling
+criterion. They do not establish an asymptotic memory guarantee.
+
+### Reproduction
+
+From apps/backend:
+
+    .\gradlew.bat test --tests "*UploadMemoryScalingTests" --rerun-tasks
+
+    .\gradlew.bat clean test --console=plain
+
+### Verification results
+
+- Targeted build: passed in 17 seconds.
+- Full regression: passed in 76 seconds.
+- Tests: 80; failures: 0; errors: 0; skipped: 0.
+- Each experiment completed 12 measured uploads and one warm-up.
+- Results were obtained before committing the experiment.
+
+### Limitations
+
+- Sequential uploads of fixed-complexity synthetic PDFs.
+- Sampled heap peaks may miss short-lived allocations.
+- Native memory, OS cache and disk usage are not measured.
+- Parser-intensive documents and concurrent uploads remain open.
+- Memory scaling is evaluated from recorded measurements;
+  no automated heap threshold is asserted.
+- These are local development results, not production benchmarks.
+- Hosted CI remains deferred.
+
+Review question: Does heap consumption remain bounded when
+document complexity and concurrent upload count also increase?
