@@ -44,6 +44,9 @@ class PostgreSqlMigrationTests {
                 SELECT count(*) FROM docgrid.flyway_schema_history WHERE version = '2' AND success
                 """, Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM docgrid.flyway_schema_history WHERE version = '3' AND success
+                """, Long.class)).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("""
                 SELECT obj_description('docgrid'::regnamespace, 'pg_namespace')
                 """, String.class)).isEqualTo("DocGrid schema managed by Flyway");
 
@@ -90,6 +93,93 @@ class PostgreSqlMigrationTests {
                 FROM (VALUES ('docgrid.document'), ('docgrid.document_version'),
                     ('docgrid.stored_object')) AS upload_tables(table_name)
                 """, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void validatesUploadAttemptSchemaContract() {
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM information_schema.columns
+                WHERE table_schema = 'docgrid'
+                  AND table_name = 'upload_attempt'
+                  AND column_name IN (
+                      'id', 'object_id', 'storage_key', 'state',
+                      'claim_token', 'lease_expires_at', 'cleanup_attempts',
+                      'created_at', 'updated_at', 'published_at'
+                  )
+                """, Long.class)).isEqualTo(10L);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM pg_constraint
+                WHERE conrelid = 'docgrid.upload_attempt'::regclass
+                  AND conname IN (
+                      'upload_attempt_pkey',
+                      'upload_attempt_object_id_key',
+                      'upload_attempt_storage_key_key',
+                      'upload_attempt_state_check',
+                      'upload_attempt_claim_token_check',
+                      'upload_attempt_cleanup_attempts_check',
+                      'upload_attempt_published_at_check',
+                      'upload_attempt_timestamp_check'
+                  )
+                """, Long.class)).isEqualTo(8L);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM pg_indexes
+                WHERE schemaname = 'docgrid'
+                  AND tablename = 'upload_attempt'
+                  AND indexname = 'upload_attempt_recovery_idx'
+                """, Long.class)).isEqualTo(1L);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT
+                    has_table_privilege('docgrid_app', 'docgrid.upload_attempt', 'SELECT')
+                    AND has_table_privilege('docgrid_app', 'docgrid.upload_attempt', 'INSERT')
+                    AND NOT has_table_privilege('docgrid_app', 'docgrid.upload_attempt', 'DELETE')
+                    AND NOT has_column_privilege(
+                        'docgrid_app', 'docgrid.upload_attempt', 'object_id', 'UPDATE'
+                    )
+                    AND has_column_privilege(
+                        'docgrid_app', 'docgrid.upload_attempt', 'state', 'UPDATE'
+                    )
+                """, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void rejectsInvalidUploadAttemptMetadata() {
+        String insert = """
+                INSERT INTO docgrid.upload_attempt
+                    (id, object_id, storage_key, state, claim_token,
+                     cleanup_attempts, published_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """;
+
+        assertThatThrownBy(() -> jdbc.update(insert,
+                UUID.randomUUID(), UUID.randomUUID(), "invalid-state",
+                "UNKNOWN", 1, 0, null))
+                .hasMessageContaining("upload_attempt_state_check");
+
+        assertThatThrownBy(() -> jdbc.update(insert,
+                UUID.randomUUID(), UUID.randomUUID(), "invalid-token",
+                "STAGING", 0, 0, null))
+                .hasMessageContaining("upload_attempt_claim_token_check");
+
+        assertThatThrownBy(() -> jdbc.update(insert,
+                UUID.randomUUID(), UUID.randomUUID(), "invalid-cleanup",
+                "STAGING", 1, -1, null))
+                .hasMessageContaining("upload_attempt_cleanup_attempts_check");
+
+        assertThatThrownBy(() -> jdbc.update(insert,
+                UUID.randomUUID(), UUID.randomUUID(), "missing-published-at",
+                "PUBLISHED", 1, 0, null))
+                .hasMessageContaining("upload_attempt_published_at_check");
+
+        assertThatThrownBy(() -> jdbc.update(insert,
+                UUID.randomUUID(), UUID.randomUUID(), "premature-published-at",
+                "READY", 1, 0, java.time.OffsetDateTime.now()))
+                .hasMessageContaining("upload_attempt_published_at_check");
     }
 
     @TestConfiguration(proxyBeanMethods = false)

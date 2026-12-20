@@ -39,6 +39,40 @@ Apply the workspace predicate through the document and version relationship for 
 3. If DB fails, best-effort delete known orphan; if commit outcome uncertain, query by generated ID before deletion. If process crashes between promotion and commit, reconciliation scans unreferenced objects older than a grace interval, confirms no active ingestion and quarantines before deletion. MVP manual reconciliation is acceptable; document procedure. A DB transaction cannot roll back file I/O.
 4. Download checks ownership before streaming; missing object is controlled 503 and alert, not empty success. No overwrite of original.
 
+
+## M02 durable upload recovery amendment
+
+Accepted 2026-12-20 under [ADR-0003](adr/0003-durable-upload-lifecycle.md).
+
+The upload_attempt lifecycle introduced by Flyway V3-V5
+extends the original upload sequence above.
+
+Register the durable attempt before promotion. Coordinate
+promotion and recovery through per-object locks and active
+database claims. Publish the attempt and document metadata
+in one transaction.
+
+Recovery uses conditional claims with increasing fencing
+tokens, database-clock leases and bounded retries.
+
+A recovery worker must revalidate the active claim and
+check authoritative stored-object metadata before deletion.
+
+Within the explicitly enabled development recovery scope,
+guarded direct reclamation of unpublished artifacts is
+permitted instead of physical quarantine.
+
+This exception does not authorize deletion of published
+documents, referenced originals or arbitrary untracked files.
+
+Synchronous compensation remains part of the development
+upload failure path. Periodic recovery is separately opt-in.
+
+Physical quarantine, production recovery and retention
+remain subject to separate approval.
+
+See [implementation and verification](m02-upload-recovery-review.md).
+
 ## Durable job algorithm (M04)
 States CREATED (internal), QUEUED, RUNNING, RETRY_WAIT, CANCEL_REQUESTED, SUCCEEDED, FAILED, CANCELLED. Submit atomically writes QUEUED and idempotency record. Claim in short transaction: select eligible QUEUED/RETRY_WAIT rows ordered by next_run_at/id using FOR UPDATE SKIP LOCKED; update to RUNNING, increment attempt, assign unique lease token and expiry, insert attempt, commit. Execute outside transaction. Heartbeat extends lease conditional on current token and unexpired lease. Completion transaction conditionally updates matching RUNNING token and unexpired lease; stale completion rejected. Result bytes written under unique attempt key; accepted reference becomes authoritative; orphan attempts reconciled. Cancellation takes row lock or CAS: queued -> CANCELLED, running -> CANCEL_REQUESTED; worker checks and acknowledges; expired cancel request becomes CANCELLED. If success wins first, cancel returns conflict. Expired running jobs retry or fail based on attempts. Use database clock for leases. Default lab lease 60s, heartbeat 15s, max 3 attempts, exponential retry with jitter capped 60s; tune by workload. Permanent invalid PDF never retries.
 

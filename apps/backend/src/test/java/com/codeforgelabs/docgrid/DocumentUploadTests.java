@@ -69,6 +69,9 @@ class DocumentUploadTests {
         properties.add("docgrid.storage.root", () -> root().toString());
     }
 
+    @org.springframework.test.context.bean.override.mockito.MockitoSpyBean
+    com.codeforgelabs.docgrid.document.persistence.UploadAttemptRepository uploadAttempts;
+
     private final int port;
     private final JdbcTemplate jdbc;
     private final DataSource dataSource;
@@ -295,6 +298,10 @@ class DocumentUploadTests {
         long rows = documentCount();
         long objects = jdbc.queryForObject("SELECT count(*) FROM docgrid.stored_object", Long.class);
         long files = fileCount();
+        var attemptIdsBefore = new java.util.HashSet<>(
+                jdbc.queryForList(
+                        "SELECT id FROM docgrid.upload_attempt",
+                        java.util.UUID.class));
         jdbc.execute("""
                 ALTER TABLE docgrid.document_version
                 ADD CONSTRAINT reject_fixture_version CHECK (false) NOT VALID
@@ -307,6 +314,21 @@ class DocumentUploadTests {
         assertThat(documentCount()).isEqualTo(rows);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM docgrid.stored_object", Long.class)).isEqualTo(objects);
         assertThat(fileCount()).isEqualTo(files);
+
+        var newAttemptIds = jdbc.queryForList(
+                "SELECT id FROM docgrid.upload_attempt",
+                java.util.UUID.class);
+        newAttemptIds.removeAll(attemptIdsBefore);
+
+        assertThat(newAttemptIds).hasSize(1);
+
+        var attemptId = newAttemptIds.get(0);
+        assertThat(jdbc.queryForObject("""
+                SELECT state
+                FROM docgrid.upload_attempt
+                WHERE id = ?
+                """, String.class, attemptId))
+                .isEqualTo("RECLAIMED");
     }
 
     @Test
@@ -428,6 +450,126 @@ class DocumentUploadTests {
         }
     }
 
+    @Test
+    void promotionClaimLossReturns503WithoutPublishingMetadata()
+            throws Exception {
+
+        long documentsBefore = documentCount();
+
+        long objectsBefore = jdbc.queryForObject(
+                "SELECT count(*) FROM docgrid.stored_object",
+                Long.class);
+
+        long versionsBefore = jdbc.queryForObject(
+                "SELECT count(*) FROM docgrid.document_version",
+                Long.class);
+
+        long filesBefore = fileCount();
+
+        var attemptIdsBefore = new java.util.HashSet<>(
+                jdbc.queryForList(
+                        "SELECT id FROM docgrid.upload_attempt",
+                        UUID.class));
+
+        org.mockito.Mockito.doReturn(false)
+                .when(uploadAttempts)
+                .lockActiveStagingClaim(
+                        org.mockito.ArgumentMatchers.any(UUID.class),
+                        org.mockito.ArgumentMatchers.any(UUID.class),
+                        org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.eq(1L));
+
+        UUID attemptId = null;
+
+        try (var http = client()) {
+            var response = post(
+                    http,
+                    "promotion-claim-lost.pdf",
+                    pdf(),
+                    BASIC,
+                    csrf(http));
+
+            var newAttempts = jdbc.queryForList(
+                    "SELECT id FROM docgrid.upload_attempt",
+                    UUID.class);
+
+            newAttempts.removeAll(attemptIdsBefore);
+
+            assertThat(newAttempts).hasSize(1);
+            attemptId = newAttempts.get(0);
+
+            org.mockito.Mockito.verify(uploadAttempts)
+                    .lockActiveStagingClaim(
+                            org.mockito.ArgumentMatchers.eq(attemptId),
+                            org.mockito.ArgumentMatchers.any(UUID.class),
+                            org.mockito.ArgumentMatchers.anyString(),
+                            org.mockito.ArgumentMatchers.eq(1L));
+
+            assertThat(documentCount())
+                    .isEqualTo(documentsBefore);
+
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM docgrid.stored_object",
+                    Long.class)).isEqualTo(objectsBefore);
+
+            assertThat(jdbc.queryForObject(
+                    "SELECT count(*) FROM docgrid.document_version",
+                    Long.class)).isEqualTo(versionsBefore);
+
+            assertThat(fileCount()).isEqualTo(filesBefore);
+
+            var attempt = jdbc.queryForMap("""
+                    SELECT state, claim_token, cleanup_attempts,
+                           storage_key, published_at
+                    FROM docgrid.upload_attempt
+                    WHERE id = ?
+                    """, attemptId);
+
+            assertThat(attempt.get("state"))
+                    .isEqualTo("STAGING");
+
+            assertThat(((Number) attempt.get("claim_token")).longValue())
+                    .isEqualTo(1L);
+
+            assertThat(((Number) attempt.get("cleanup_attempts")).intValue())
+                    .isZero();
+
+            assertThat(attempt.get("published_at")).isNull();
+
+            assertThat(Files.notExists(root().resolve(
+                    (String) attempt.get("storage_key")))).isTrue();
+
+            // Make the retained attempt eligible for later recovery.
+            jdbc.update("""
+                    UPDATE docgrid.upload_attempt
+                    SET lease_expires_at =
+                        clock_timestamp() - interval '1 second'
+                    WHERE id = ?
+                    """, attemptId);
+
+            UUID retainedAttemptId = attemptId;
+
+            assertThat(uploadAttempts.findRecoveryCandidates(100))
+                    .anyMatch(candidate ->
+                            candidate.attemptId().equals(retainedAttemptId));
+
+            assertThat(response.statusCode())
+                    .as(response.body())
+                    .isEqualTo(503);
+
+        } finally {
+            org.mockito.Mockito.reset(uploadAttempts);
+
+            if (attemptId != null) {
+                jdbc.update("""
+                        DELETE FROM docgrid.upload_attempt
+                        WHERE id = ?
+                          AND state = 'STAGING'
+                        """, attemptId);
+            }
+        }
+    }
+
     private JsonNode upload(HttpClient client, byte[] bytes, String authorization, JsonNode token) throws Exception {
         var response = post(client, "fixture.pdf", bytes, authorization, token);
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
@@ -510,7 +652,10 @@ class DocumentUploadTests {
             return 0;
         }
         try (var paths = Files.walk(root())) {
-            return paths.filter(Files::isRegularFile).count();
+            return paths
+                    .filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().equals("original.pdf"))
+                    .count();
         }
     }
 
