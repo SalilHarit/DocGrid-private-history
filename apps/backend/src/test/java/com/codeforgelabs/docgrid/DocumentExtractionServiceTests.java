@@ -9,6 +9,8 @@ import com.codeforgelabs.docgrid.document.application.DocumentExtractionService;
 import com.codeforgelabs.docgrid.document.application.DocumentReadService;
 import com.codeforgelabs.docgrid.processing.DocumentProcessor;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -23,7 +25,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.io.ByteArrayResource;
-import org.springframework.web.server.ResponseStatusException;
 
 class DocumentExtractionServiceTests {
 
@@ -85,9 +86,9 @@ class DocumentExtractionServiceTests {
 
                 assertThat(temporary.get()).exists();
 
-                expectStatus(
+                expectFailure(
                         () -> service.extract("owner", id),
-                        503);
+                        Code.CAPACITY_UNAVAILABLE);
 
             } finally {
 
@@ -142,7 +143,8 @@ class DocumentExtractionServiceTests {
                 30,
                 new ExtractionCapacity(1));
 
-        expectStatus(() -> service.extract("owner", id), 422);
+        expectFailure(() -> service.extract("owner", id),
+                Code.PROCESSING_LIMIT_EXCEEDED);
 
         assertThat(temporary.get()).doesNotExist();
 
@@ -180,7 +182,8 @@ class DocumentExtractionServiceTests {
         try (var reservation =
                      capacity.tryReserve().orElseThrow()) {
 
-            expectStatus(() -> service.extract("owner", id), 503);
+            expectFailure(() -> service.extract("owner", id),
+                    Code.CAPACITY_UNAVAILABLE);
 
             assertThat(calls.get()).isZero();
             assertThat(capacity.availablePermits()).isZero();
@@ -337,10 +340,11 @@ class DocumentExtractionServiceTests {
         try (var reservation =
                      capacity.tryReserve().orElseThrow()) {
 
-            expectStatus(() ->
+            expectFailure(() ->
                     service.extractReservedVersion(
                             document, version, workspace,
-                            owner, reservation), 422);
+                            owner, reservation),
+                    Code.PROCESSING_LIMIT_EXCEEDED);
 
             assertThat(temporary.get()).isNotNull();
             assertThat(temporary.get()).doesNotExist();
@@ -364,8 +368,8 @@ class DocumentExtractionServiceTests {
 
         when(documents.downloadVersion(
                 document, version, workspace, owner))
-                .thenThrow(new ResponseStatusException(
-                        org.springframework.http.HttpStatus.NOT_FOUND));
+                .thenThrow(new ProcessingFailure(
+                        Code.VERSION_NOT_FOUND, "Document version not found"));
 
         var service = new DocumentExtractionService(
                 documents,
@@ -378,10 +382,11 @@ class DocumentExtractionServiceTests {
         try (var reservation =
                      capacity.tryReserve().orElseThrow()) {
 
-            expectStatus(() ->
+            expectFailure(() ->
                     service.extractReservedVersion(
                             document, version, workspace,
-                            owner, reservation), 404);
+                            owner, reservation),
+                    Code.VERSION_NOT_FOUND);
 
             assertThat(capacity.availablePermits()).isEqualTo(1);
         }
@@ -499,14 +504,14 @@ class DocumentExtractionServiceTests {
                 "Fixture result");
     }
 
-    private static void expectStatus(
-            Runnable action, int status) {
+    private static void expectFailure(
+            Runnable action, Code expected) {
 
         assertThatThrownBy(action::run)
                 .isInstanceOfSatisfying(
-                        ResponseStatusException.class,
+                        ProcessingFailure.class,
                         failure -> assertThat(
-                                failure.getStatusCode().value())
-                                .isEqualTo(status));
+                                failure.code())
+                                .isEqualTo(expected));
     }
 }

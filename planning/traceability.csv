@@ -8,7 +8,7 @@
 "FR-007","T05 T06","DG-010 DG-011","Partially verified","Owner-scoped lifecycle status | Attempt count and classified failure | Terminal result fencing | Incremental committed-unit progress remains unverified"
 "FR-008","T06","DG-011","Verified","Development scope | Queued cancellation prevents claims | Cooperative running cancellation | Atomic cancellation and completion transitions | Stale completion rejected | Owner authorization and CSRF checks | 257-test regression"
 "FR-009","T06","DG-011","Verified","Development scope | Concurrent exclusive claims | Lease-token fencing | Bounded worker and extraction admission | Retry classification and exhaustion | Expired lease recovery | Actual JVM termination | 257-test regression"
-"FR-010","T07","DG-013","Not tested",""
+"FR-010","T07","DG-013","Not tested","G02 accepted 2026-12-20 | 274/274 local regression passed | Independent worker T07 pending | docs/dg013-independent-worker-review.md"
 "FR-011","T08","DG-014","Not tested",""
 "FR-012","T09","DG-015","Not tested",""
 "FR-013","T09","DG-015","Not tested",""

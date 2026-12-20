@@ -4,11 +4,11 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 import com.codeforgelabs.docgrid.document.application.DocumentExtractionService;
-import com.codeforgelabs.docgrid.document.application.DocumentExtractionService.Extraction;
+import com.codeforgelabs.docgrid.document.application.Extraction;
 import com.codeforgelabs.docgrid.job.application.JobExecutionWorker;
 import com.codeforgelabs.docgrid.job.application.JobExecutionWorker.ExecutionOutcome;
 import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
+import com.codeforgelabs.docgrid.job.application.JobClaim;
 import com.codeforgelabs.docgrid.processing.DocumentProcessor.Outcome;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;

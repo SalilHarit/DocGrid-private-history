@@ -1,5 +1,8 @@
 package com.codeforgelabs.docgrid.job.infrastructure;
 
+import com.codeforgelabs.docgrid.job.application.JobClaim;
+import com.codeforgelabs.docgrid.job.application.JobCoordinationPort;
+
 import java.time.OffsetDateTime;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,7 +16,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
 @Profile("dev")
-public class JobLifecycleRepository {
+public class JobLifecycleRepository implements JobCoordinationPort {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
@@ -514,16 +517,5 @@ public class JobLifecycleRepository {
         CONFLICT
     }
 
-    public record JobClaim(
-            UUID jobId,
-            UUID documentId,
-            UUID versionId,
-            UUID workspaceId,
-            UUID ownerId,
-            String type,
-            String processorVersion,
-            int attemptNumber,
-            UUID leaseToken,
-            OffsetDateTime leaseUntil) {
-    }
+
 }

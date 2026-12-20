@@ -1,7 +1,5 @@
 package com.codeforgelabs.docgrid.job.application;
 
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
 
 import java.time.Duration;
 import java.util.HashMap;
@@ -28,7 +26,7 @@ public class JobLeaseHeartbeat implements AutoCloseable {
     private static final Logger log =
             LoggerFactory.getLogger(JobLeaseHeartbeat.class);
 
-    private final JobLifecycleRepository repository;
+    private final JobCoordinationPort repository;
 
     private final ScheduledThreadPoolExecutor scheduler;
 
@@ -44,7 +42,7 @@ public class JobLeaseHeartbeat implements AutoCloseable {
     private boolean closed;
 
     public JobLeaseHeartbeat(
-            JobLifecycleRepository repository,
+            JobCoordinationPort repository,
             @Value("${docgrid.jobs.workers:2}") int workers,
             @Value("${docgrid.jobs.heartbeat-interval:15s}")
             Duration interval) {

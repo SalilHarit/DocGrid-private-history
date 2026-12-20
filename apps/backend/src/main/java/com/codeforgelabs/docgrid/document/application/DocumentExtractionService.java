@@ -21,7 +21,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @Profile("dev")
-public class DocumentExtractionService {
+public class DocumentExtractionService implements ReservedDocumentExtraction {
 
     private static final Logger log =
             LoggerFactory.getLogger(DocumentExtractionService.class);
@@ -97,6 +97,7 @@ public class DocumentExtractionService {
      * Consumes a reservation acquired before claiming a durable job.
      * The caller remains responsible for closing an unused reservation.
      */
+    @Override
     public Extraction extractReservedVersion(
             UUID documentId,
             UUID versionId,
@@ -256,8 +257,5 @@ public class DocumentExtractionService {
                 cause);
     }
 
-    public record Extraction(
-            UUID documentId,
-            DocumentProcessor.Outcome outcome,
-            String text) {}
+
 }

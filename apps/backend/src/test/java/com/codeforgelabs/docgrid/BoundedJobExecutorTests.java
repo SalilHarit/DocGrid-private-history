@@ -9,7 +9,7 @@ import com.codeforgelabs.docgrid.job.application.JobExecutionWorker;
 import com.codeforgelabs.docgrid.job.application.JobLeaseHeartbeat;
 import com.codeforgelabs.docgrid.job.application.JobExecutionWorker.ExecutionOutcome;
 import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
+import com.codeforgelabs.docgrid.job.application.JobClaim;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 
 import java.time.OffsetDateTime;

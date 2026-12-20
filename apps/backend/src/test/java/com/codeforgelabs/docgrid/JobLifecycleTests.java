@@ -10,7 +10,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
+import com.codeforgelabs.docgrid.job.application.JobClaim;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -784,7 +786,32 @@ class JobLifecycleTests {
                                 claim.jobId(),
                                 claim.leaseToken()));
 
-                Thread.sleep(1500);
+                // The lease uses PostgreSQL's clock, which can diverge from JVM elapsed time.
+                try (var check = connection.prepareStatement("""
+                        SELECT lease_until <= clock_timestamp() AND EXISTS (
+                            SELECT 1 FROM pg_locks
+                            WHERE NOT granted
+                              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                        )
+                        FROM docgrid.processing_job WHERE id = ?
+                        """)) {
+                    check.setObject(1, claim.jobId());
+                    // Stay below the heartbeat's three-second lock timeout.
+                    long start = System.nanoTime();
+                    while (true) {
+                        try (var rows = check.executeQuery()) {
+                            assertThat(rows.next()).isTrue();
+                            if (rows.getBoolean(1)) {
+                                break;
+                            }
+                        }
+                        if (System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(2750)) {
+                            throw new AssertionError(
+                                    "Expected a blocked heartbeat and an expired lease before commit");
+                        }
+                        Thread.sleep(20);
+                    }
+                }
 
                 connection.commit();
 
@@ -1095,12 +1122,13 @@ class JobLifecycleTests {
 
         var fixture = createVersionFixture();
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         fixture.first(),
                         fixture.workspace(),
-                        UUID.randomUUID()), 404);
+                        UUID.randomUUID()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1109,12 +1137,13 @@ class JobLifecycleTests {
 
         var fixture = createVersionFixture();
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         fixture.first(),
                         UUID.randomUUID(),
-                        fixture.owner()), 404);
+                        fixture.owner()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1140,12 +1169,13 @@ class JobLifecycleTests {
                 1,
                 "UNRELATED CONTENT");
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         anotherVersion,
                         fixture.workspace(),
-                        fixture.owner()), 404);
+                        fixture.owner()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1154,12 +1184,13 @@ class JobLifecycleTests {
 
         var fixture = createVersionFixture();
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         UUID.randomUUID(),
                         fixture.workspace(),
-                        fixture.owner()), 404);
+                        fixture.owner()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1179,12 +1210,13 @@ class JobLifecycleTests {
                     .resolve(object.toString())
                     .resolve("original.pdf"));
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         fixture.first(),
                         fixture.workspace(),
-                        fixture.owner()), 503);
+                        fixture.owner()),
+                Code.STORAGE_UNAVAILABLE);
     }
 
     @Test
@@ -1334,16 +1366,15 @@ class JobLifecycleTests {
         return version;
     }
 
-    private static void expectVersionStatus(
-            Runnable action, int expected) {
+    private static void expectVersionFailure(
+            Runnable action, Code expected) {
 
         org.assertj.core.api.Assertions
                 .assertThatThrownBy(action::run)
                 .isInstanceOfSatisfying(
-                        org.springframework.web.server
-                                .ResponseStatusException.class,
+                        ProcessingFailure.class,
                         failure -> assertThat(
-                                failure.getStatusCode().value())
+                                failure.code())
                                 .isEqualTo(expected));
     }
 

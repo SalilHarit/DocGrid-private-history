@@ -1,8 +1,6 @@
 package com.codeforgelabs.docgrid.job.application;
 
-import com.codeforgelabs.docgrid.document.application.DocumentExtractionService;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
+import com.codeforgelabs.docgrid.document.application.ReservedDocumentExtraction;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;
 import com.codeforgelabs.docgrid.storage.LocalJobResultStorage;
@@ -23,15 +21,15 @@ public class JobExecutionWorker {
     private static final Logger log =
             LoggerFactory.getLogger(JobExecutionWorker.class);
 
-    private final JobLifecycleRepository repository;
+    private final JobCoordinationPort repository;
 
-    private final DocumentExtractionService extraction;
+    private final ReservedDocumentExtraction extraction;
 
     private final LocalJobResultStorage storage;
 
     public JobExecutionWorker(
-            JobLifecycleRepository repository,
-            DocumentExtractionService extraction,
+            JobCoordinationPort repository,
+            ReservedDocumentExtraction extraction,
             LocalJobResultStorage storage) {
 
         this.repository = repository;
@@ -88,7 +86,7 @@ public class JobExecutionWorker {
             JobClaim claim,
             ExtractionCapacity.Reservation reservation) {
 
-        DocumentExtractionService.Extraction result;
+        com.codeforgelabs.docgrid.document.application.Extraction result;
 
         try {
 

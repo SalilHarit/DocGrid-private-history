@@ -8,6 +8,7 @@ import com.codeforgelabs.docgrid.document.application.DocumentExtractionService;
 import com.codeforgelabs.docgrid.document.application.DocumentReadService;
 import com.codeforgelabs.docgrid.processing.DocumentProcessor;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
+import com.codeforgelabs.docgrid.document.api.ProcessingFailureHttpAdapter;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure.Disposition;
@@ -406,7 +407,7 @@ class ProcessingFailureTests {
                                             disposition ==
                                             Disposition.RETRYABLE);
 
-                            assertThat(failure.getStatusCode().value())
+                            assertThat(ProcessingFailureHttpAdapter.statusFor(failure.code()).value())
                                     .isEqualTo(status);
 
                             if (cause != null) {
