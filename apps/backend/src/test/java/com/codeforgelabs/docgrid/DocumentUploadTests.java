@@ -1323,6 +1323,260 @@ class DocumentUploadTests {
         return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
     }
 
+    @Test
+    void jobSubmissionIsIdempotentAndOwnerScoped()
+            throws Exception {
+
+        try (var owner = client(); var other = client()) {
+            var token = csrf(owner);
+            var otherToken = csrf(other, SECOND_BASIC);
+
+            var upload = post(owner, "job.pdf", pdf(), BASIC, token);
+            assertThat(upload.statusCode()).isEqualTo(201);
+
+            String version = json.readTree(upload.body())
+                    .path("versionId").asString();
+
+            String key = UUID.randomUUID().toString();
+
+            var first = submitJob(owner, BASIC, token, key, version);
+            assertThat(first.statusCode()).as(first.body()).isEqualTo(202);
+
+            var job = json.readTree(first.body());
+            String id = job.path("id").asString();
+
+            assertThat(job.path("state").asString()).isEqualTo("QUEUED");
+            assertThat(job.path("attemptCount").asInt()).isZero();
+            assertThat(job.path("progressDone").asLong()).isZero();
+            assertThat(first.headers().firstValue("Location"))
+                    .contains("/api/v1/jobs/" + id);
+
+            var replay = submitJob(owner, BASIC, token, key, version);
+            assertThat(replay.statusCode()).isEqualTo(202);
+            assertThat(json.readTree(replay.body()).path("id").asString())
+                    .isEqualTo(id);
+
+            var secondUpload = post(
+                    owner, "another.pdf", pdf(), BASIC, token);
+            assertThat(secondUpload.statusCode()).isEqualTo(201);
+
+            String otherVersion = json.readTree(secondUpload.body())
+                    .path("versionId").asString();
+
+            var conflict = submitJob(
+                    owner, BASIC, token, key, otherVersion);
+            assertThat(conflict.statusCode()).isEqualTo(409);
+
+            assertThat(readJob(owner, BASIC, id).statusCode())
+                    .isEqualTo(200);
+
+            assertThat(readJob(other, SECOND_BASIC, id).statusCode())
+                    .isEqualTo(404);
+
+            assertThat(submitJob(
+                    other, SECOND_BASIC, otherToken, key, version)
+                    .statusCode()).isEqualTo(404);
+
+            var foreignUpload = post(
+                    other, "foreign.pdf", pdf(), SECOND_BASIC, otherToken);
+            assertThat(foreignUpload.statusCode()).isEqualTo(201);
+
+            String foreignVersion = json.readTree(foreignUpload.body())
+                    .path("versionId").asString();
+
+            var independent = submitJob(
+                    other, SECOND_BASIC, otherToken, key, foreignVersion);
+
+            assertThat(independent.statusCode()).isEqualTo(202);
+            assertThat(json.readTree(independent.body()).path("id").asString())
+                    .isNotEqualTo(id);
+
+            assertThat(submitJob(
+                    owner, BASIC, token, "", version).statusCode())
+                    .isEqualTo(400);
+
+            assertThat(submitJob(
+                    owner, BASIC, null,
+                    UUID.randomUUID().toString(), version).statusCode())
+                    .isEqualTo(403);
+
+            assertThat(readJob(owner, null, id).statusCode())
+                    .isEqualTo(401);
+        }
+    }
+
+    @Test
+    void concurrentJobSubmissionsCommitExactlyOneJob()
+            throws Exception {
+
+        try (var first = client();
+             var second = client();
+             var executor = Executors.newFixedThreadPool(2)) {
+
+            var firstToken = csrf(first);
+            var secondToken = csrf(second);
+
+            var upload = post(
+                    first, "concurrent-job.pdf", pdf(), BASIC, firstToken);
+
+            assertThat(upload.statusCode()).isEqualTo(201);
+
+            String version = json.readTree(upload.body())
+                    .path("versionId").asString();
+
+            String key = UUID.randomUUID().toString();
+
+            var ready = new CountDownLatch(2);
+            var start = new CountDownLatch(1);
+
+            var a = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Barrier timeout");
+                }
+                return submitJob(first, BASIC, firstToken, key, version);
+            });
+
+            var b = executor.submit(() -> {
+                ready.countDown();
+                if (!start.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Barrier timeout");
+                }
+                return submitJob(second, BASIC, secondToken, key, version);
+            });
+
+            try {
+                assertThat(ready.await(5, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                start.countDown();
+            }
+
+            var resultA = a.get(20, TimeUnit.SECONDS);
+            var resultB = b.get(20, TimeUnit.SECONDS);
+
+            assertThat(resultA.statusCode()).as(resultA.body()).isEqualTo(202);
+            assertThat(resultB.statusCode()).as(resultB.body()).isEqualTo(202);
+
+            assertThat(json.readTree(resultA.body()).path("id").asString())
+                    .isEqualTo(json.readTree(resultB.body()).path("id").asString());
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*)
+                    FROM docgrid.processing_job
+                    WHERE version_id = ?
+                    """, Long.class, UUID.fromString(version)))
+                    .isEqualTo(1L);
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*)
+                    FROM docgrid.idempotency_record
+                    WHERE key = ?
+                    """, Long.class, key))
+                    .isEqualTo(1L);
+        }
+    }
+
+    @Test
+    void failedIdempotencyInsertRollsBackJob()
+            throws Exception {
+
+        try (var http = client()) {
+            var token = csrf(http);
+
+            var upload = post(
+                    http, "rollback-job.pdf", pdf(), BASIC, token);
+
+            assertThat(upload.statusCode()).isEqualTo(201);
+
+            String version = json.readTree(upload.body())
+                    .path("versionId").asString();
+
+            String key = UUID.randomUUID().toString();
+
+            // Disposable Testcontainers database only.
+            jdbc.execute("""
+                    ALTER TABLE docgrid.idempotency_record
+                    ADD CONSTRAINT test_reject_idempotency
+                    CHECK (key <> '%s')
+                    """.formatted(key));
+
+            try {
+                var rejected = submitJob(
+                        http, BASIC, token, key, version);
+
+                assertThat(rejected.statusCode()).isEqualTo(503);
+
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*)
+                        FROM docgrid.processing_job
+                        WHERE version_id = ?
+                        """, Long.class, UUID.fromString(version)))
+                        .isZero();
+
+                assertThat(jdbc.queryForObject("""
+                        SELECT count(*)
+                        FROM docgrid.idempotency_record
+                        WHERE key = ?
+                        """, Long.class, key))
+                        .isZero();
+
+            } finally {
+                jdbc.execute("""
+                        ALTER TABLE docgrid.idempotency_record
+                        DROP CONSTRAINT test_reject_idempotency
+                        """);
+            }
+
+            assertThat(submitJob(
+                    http, BASIC, token, key, version).statusCode())
+                    .isEqualTo(202);
+        }
+    }
+
+    private HttpResponse<String> submitJob(
+            HttpClient client,
+            String auth,
+            JsonNode csrf,
+            String key,
+            String version) throws Exception {
+
+        String body = """
+                {"versionId":"%s","type":"EXTRACT_TEXT"}
+                """.formatted(version);
+
+        var request = HttpRequest.newBuilder(url("/api/v1/jobs"))
+                .header("Content-Type", "application/json")
+                .header("Authorization", auth)
+                .header("Idempotency-Key", key)
+                .timeout(Duration.ofSeconds(15))
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+
+        if (csrf != null) {
+            request.header(
+                    csrf.path("headerName").asString(),
+                    csrf.path("token").asString());
+        }
+
+        return client.send(
+                request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> readJob(
+            HttpClient client, String auth, String id)
+            throws Exception {
+
+        var request = HttpRequest.newBuilder(url("/api/v1/jobs/" + id))
+                .timeout(Duration.ofSeconds(10))
+                .GET();
+
+        if (auth != null) {
+            request.header("Authorization", auth);
+        }
+
+        return client.send(
+                request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
     private URI url(String path) {
         return URI.create("http://127.0.0.1:" + port + path);
     }

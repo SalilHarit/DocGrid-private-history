@@ -677,6 +677,147 @@ class ProcessCrashRecoveryTests {
                 .build();
     }
 
+    @Test
+    @Timeout(240)
+    void acceptedJobSurvivesJvmTermination() throws Exception {
+
+        try (var postgres = PostgreSqlMigrationTests.newPostgres()) {
+            postgres.start();
+
+            Path storage = temp.resolve("job-objects");
+            Files.createDirectories(storage);
+
+            int port = freePort();
+
+            String auth = "Basic " + Base64.getEncoder()
+                    .encodeToString((USER + ":" + PASSWORD)
+                            .getBytes(StandardCharsets.UTF_8));
+
+            String key = UUID.randomUUID().toString();
+
+            Process first = null;
+            Process restarted = null;
+
+            try {
+                first = launch(
+                        postgres.getJdbcUrl(),
+                        postgres.getUsername(),
+                        postgres.getPassword(),
+                        storage, port, "job-first", false);
+
+                awaitHealthy(first, port);
+
+                String version;
+                String jobId;
+
+                try (var http = client()) {
+                    var upload = http.send(
+                            uploadRequest(http, port, pdf()),
+                            HttpResponse.BodyHandlers.ofString());
+
+                    assertThat(upload.statusCode()).isEqualTo(201);
+
+                    version = JSON.readTree(upload.body())
+                            .path("versionId").asString();
+
+                    var accepted = submitDurableJob(
+                            http, port, auth, key, version);
+
+                    assertThat(accepted.statusCode())
+                            .as(accepted.body()).isEqualTo(202);
+
+                    jobId = JSON.readTree(accepted.body())
+                            .path("id").asString();
+                }
+
+                stop(first);
+
+                restarted = launch(
+                        postgres.getJdbcUrl(),
+                        postgres.getUsername(),
+                        postgres.getPassword(),
+                        storage, port, "job-restarted", false);
+
+                awaitHealthy(restarted, port);
+
+                try (var http = client()) {
+                    var lookup = http.send(
+                            HttpRequest.newBuilder(
+                                    uri(port, "/api/v1/jobs/" + jobId))
+                                    .header("Authorization", auth)
+                                    .timeout(Duration.ofSeconds(10))
+                                    .GET().build(),
+                            HttpResponse.BodyHandlers.ofString());
+
+                    assertThat(lookup.statusCode()).isEqualTo(200);
+
+                    assertThat(JSON.readTree(lookup.body())
+                            .path("state").asString())
+                            .isEqualTo("QUEUED");
+
+                    var replay = submitDurableJob(
+                            http, port, auth, key, version);
+
+                    assertThat(replay.statusCode()).isEqualTo(202);
+
+                    assertThat(JSON.readTree(replay.body())
+                            .path("id").asString())
+                            .isEqualTo(jobId);
+                }
+
+                try (var db = DriverManager.getConnection(
+                        postgres.getJdbcUrl(),
+                        postgres.getUsername(),
+                        postgres.getPassword())) {
+
+                    assertThat(number(db,
+                            "SELECT count(*) FROM docgrid.processing_job"))
+                            .isEqualTo(1L);
+
+                    assertThat(number(db,
+                            "SELECT count(*) FROM docgrid.idempotency_record"))
+                            .isEqualTo(1L);
+                }
+
+            } finally {
+                stop(first);
+                stop(restarted);
+            }
+        }
+    }
+
+    private static HttpResponse<String> submitDurableJob(
+            HttpClient http, int port, String auth,
+            String key, String version) throws Exception {
+
+        var csrfResponse = http.send(
+                HttpRequest.newBuilder(uri(port, "/api/v1/csrf"))
+                        .header("Authorization", auth)
+                        .timeout(Duration.ofSeconds(10))
+                        .GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+
+        assertThat(csrfResponse.statusCode()).isEqualTo(200);
+
+        var csrf = JSON.readTree(csrfResponse.body());
+
+        String body = """
+                {"versionId":"%s","type":"EXTRACT_TEXT"}
+                """.formatted(version);
+
+        return http.send(
+                HttpRequest.newBuilder(uri(port, "/api/v1/jobs"))
+                        .header("Authorization", auth)
+                        .header("Content-Type", "application/json")
+                        .header("Idempotency-Key", key)
+                        .header(csrf.path("headerName").asString(),
+                                csrf.path("token").asString())
+                        .timeout(Duration.ofSeconds(15))
+                        .POST(HttpRequest.BodyPublishers.ofString(body))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
     private static HttpClient client() {
         return HttpClient.newBuilder()
                 .cookieHandler(new CookieManager())

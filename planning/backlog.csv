@@ -8,7 +8,7 @@ DG-006,M01,Owner walkthrough and gate,P0,DG-005,NFR-05,Owner explains setup and 
 DG-007,M02,Upload and private storage,P0,DG-006,FR-001 FR-002,T01 T03,Done
 DG-008,M02,Ownership and metadata queries,P0,DG-007,FR-003 FR-004,T02,Done
 DG-009,M03,Processor and extraction,P0,DG-008,FR-005,T04,Done
-DG-010,M04,Durable jobs and idempotency,P1,DG-009,FR-006 FR-007,T05,Not started
+DG-010,M04,Durable jobs and idempotency,P1,DG-009,FR-006 FR-007,T05,In review
 DG-011,M04,Claims leases and cancellation,P1,DG-010,FR-008 FR-009,T06,Not started
 DG-012,M05,Module verification,P1,DG-011,NFR-09,T14 and contention baseline,Not started
 DG-013,M06,Separate worker and OCR,P1,DG-012,FR-010,T07,Not started

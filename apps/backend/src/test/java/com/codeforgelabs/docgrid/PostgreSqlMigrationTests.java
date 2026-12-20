@@ -182,6 +182,131 @@ class PostgreSqlMigrationTests {
                 .hasMessageContaining("upload_attempt_published_at_check");
     }
 
+    @Test
+    void validatesDurableJobMigration() {
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM docgrid.flyway_schema_history
+                WHERE version = '6' AND success
+                """, Long.class)).isEqualTo(1L);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM pg_indexes
+                WHERE schemaname = 'docgrid'
+                  AND indexname = 'processing_job_dispatch_idx'
+                """, Long.class)).isEqualTo(1L);
+    }
+
+    @Test
+    void restrictsDurableJobRuntimePrivileges() {
+        assertThat(jdbc.queryForObject("""
+                SELECT bool_and(
+                    has_table_privilege('docgrid_app', table_name, 'SELECT')
+                    AND has_table_privilege('docgrid_app', table_name, 'INSERT')
+                    AND NOT has_table_privilege('docgrid_app', table_name, 'UPDATE')
+                    AND NOT has_table_privilege('docgrid_app', table_name, 'DELETE')
+                    AND NOT has_table_privilege('docgrid_app', table_name, 'TRUNCATE')
+                )
+                FROM (VALUES
+                    ('docgrid.processing_job'),
+                    ('docgrid.idempotency_record')
+                ) AS job_tables(table_name)
+                """, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void enforcesJobOwnershipAndIdempotencyConstraints() {
+
+        var workspace = UUID.randomUUID();
+        var owner = UUID.randomUUID();
+        var foreignOwner = UUID.randomUUID();
+        var document = UUID.randomUUID();
+        var version = UUID.randomUUID();
+        var object = UUID.randomUUID();
+        var job = UUID.randomUUID();
+
+        jdbc.update("""
+                INSERT INTO docgrid.stored_object
+                    (id, storage_key, sha256, size_bytes, created_at)
+                VALUES (?, ?, ?, 1, now())
+                """, object, object.toString(), new byte[32]);
+
+        jdbc.update("""
+                INSERT INTO docgrid.document
+                    (id, workspace_id, owner_id, title, created_at)
+                VALUES (?, ?, ?, 'Job fixture', now())
+                """, document, workspace, owner);
+
+        jdbc.update("""
+                INSERT INTO docgrid.document_version
+                    (id, document_id, version_no, object_id,
+                     media_type, duplicate_detected_at_upload)
+                VALUES (?, ?, 1, ?, 'application/pdf', false)
+                """, version, document, object);
+
+        String insertJob = """
+                INSERT INTO docgrid.processing_job
+                    (id, document_id, version_id, workspace_id,
+                     owner_id, type, processor_version)
+                VALUES (?, ?, ?, ?, ?, ?, 'native-pdf-v1')
+                """;
+
+        jdbc.update(insertJob, job, document, version,
+                workspace, owner, "EXTRACT_TEXT");
+
+        assertThat(jdbc.queryForObject("""
+                SELECT state FROM docgrid.processing_job WHERE id = ?
+                """, String.class, job)).isEqualTo("QUEUED");
+
+        assertThatThrownBy(() -> jdbc.update(insertJob,
+                UUID.randomUUID(), document, version,
+                workspace, foreignOwner, "EXTRACT_TEXT"))
+                .hasMessageContaining("processing_job_document_scope_fk");
+
+        assertThatThrownBy(() -> jdbc.update(insertJob,
+                UUID.randomUUID(), document, UUID.randomUUID(),
+                workspace, owner, "EXTRACT_TEXT"))
+                .hasMessageContaining("processing_job_version_fk");
+
+        assertThatThrownBy(() -> jdbc.update(insertJob,
+                UUID.randomUUID(), document, version,
+                workspace, owner, "UNKNOWN"))
+                .hasMessageContaining("processing_job_type_check");
+
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE docgrid.processing_job
+                SET state = 'SUCCEEDED' WHERE id = ?
+                """, job))
+                .hasMessageContaining("processing_job_state_check");
+
+        String insertKey = """
+                INSERT INTO docgrid.idempotency_record
+                    (workspace_id, actor_id, operation, key,
+                     request_hash, job_id)
+                VALUES (?, ?, 'SUBMIT_JOB', ?, ?, ?)
+                """;
+
+        jdbc.update(insertKey,
+                workspace, owner, "request-1", new byte[32], job);
+
+        assertThatThrownBy(() -> jdbc.update(insertKey,
+                workspace, owner, "request-1", new byte[32], job))
+                .hasMessageContaining("idempotency_record_pkey");
+
+        assertThatThrownBy(() -> jdbc.update(insertKey,
+                workspace, foreignOwner, "request-2", new byte[32], job))
+                .hasMessageContaining("idempotency_record_job_scope_fk");
+
+        assertThatThrownBy(() -> jdbc.update(insertKey,
+                workspace, owner, "bad-hash", new byte[31], job))
+                .hasMessageContaining("idempotency_record_hash_check");
+
+        assertThatThrownBy(() -> jdbc.update(insertKey,
+                workspace, owner, "", new byte[32], job))
+                .hasMessageContaining("idempotency_record_key_check");
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     static class ContainerConfiguration {
 

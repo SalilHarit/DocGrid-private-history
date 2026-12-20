@@ -167,3 +167,21 @@ and temporary-file cleanup have supporting test evidence.
 
 Full regression: 97 tests passed without failures, errors or skips.
 See dg009-pdf-text-extraction-review.md for timing and limitations.
+
+
+## DG-010 durable job verification
+
+FR-006/T05 development verification passed on 2026-12-20.
+
+Coverage includes owner-scoped job admission and status,
+same-key replay, conflicting payload rejection, concurrent
+submission, rollback after idempotency insertion failure,
+database integrity constraints and accepted-job persistence
+after forced JVM termination and restart.
+
+Clean working-tree regression: 104 tests.
+Failures: 0; errors: 0; skipped: 0.
+Build duration: 92 seconds.
+
+FR-007 and NFR-02 remain partially verified.
+Clean committed-head verification remains required.

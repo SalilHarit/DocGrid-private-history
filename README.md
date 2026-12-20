@@ -156,3 +156,18 @@ The response contains native text or an OCR_REQUIRED outcome.
 See [DG-009 implementation and verification](docs/dg009-pdf-text-extraction-review.md).
 
 M03 accepted. See docs/m03-owner-closure.md.
+
+
+## Durable job submission (M04)
+
+The development API accepts durable extraction requests:
+
+- POST /api/v1/jobs
+- GET /api/v1/jobs/{id}
+
+Submission requires authentication, CSRF protection, an
+Idempotency-Key header and an owned document version ID.
+
+Jobs return QUEUED. Worker execution is not yet enabled.
+
+See [DG-010 review](docs/dg010-durable-job-submission-review.md).
