@@ -5,7 +5,7 @@
 "FR-004","T02","DG-008","Verified","DocumentUploadTests covers saved duplicate status across owners and workspace isolation"
 "FR-005","T04","DG-009","Verified","Native and image-only fixtures | Parser and policy limits | Authenticated extraction API | Controlled timing baseline | 97-test regression passed | Dev scope only"
 "FR-006","T05","DG-010","Verified","Atomic job admission | Concurrent identical submissions | Payload conflict | Rollback | JVM restart and replay | 104-test regression"
-"FR-007","T05","DG-010","Partially verified","Owner-scoped lifecycle status | Attempt count and classified failure | Terminal result fencing | Incremental committed-unit progress remains unverified"
+"FR-007","T05 T06","DG-010 DG-011","Partially verified","Owner-scoped lifecycle status | Attempt count and classified failure | Terminal result fencing | Incremental committed-unit progress remains unverified"
 "FR-008","T06","DG-011","Verified","Development scope | Queued cancellation prevents claims | Cooperative running cancellation | Atomic cancellation and completion transitions | Stale completion rejected | Owner authorization and CSRF checks | 257-test regression"
 "FR-009","T06","DG-011","Verified","Development scope | Concurrent exclusive claims | Lease-token fencing | Bounded worker and extraction admission | Retry classification and exhaustion | Expired lease recovery | Actual JVM termination | 257-test regression"
 "FR-010","T07","DG-013","Not tested",""

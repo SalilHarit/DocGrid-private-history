@@ -2,7 +2,7 @@
 
 Date: 2026-12-20
 
-Status: Implementation verified; owner acceptance pending.
+Status: Owner accepted; PR #34 merged on 2026-12-20.
 
 ## Scope
 
@@ -97,4 +97,11 @@ Does scoped serialization and atomic database admission
 provide a sufficient foundation for DG-011 fenced claims
 and execution, without introducing unnecessary coupling?
 
-Owner acceptance and clean committed-head evidence pending.
+Owner acceptance recorded through PR #34.
+
+Merge revision:
+ed75da8bb1688f1cfdc45177810209a66b5e31cd
+
+The historical 104-test working-tree result is retained.
+Subsequent DG-011 committed-head verification includes
+durable submission regression coverage.
