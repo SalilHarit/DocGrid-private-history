@@ -37,14 +37,14 @@ Those identifiers do not denote completion of normative M04 DG-011.
 
 ## Transaction boundaries
 
-1. Stream and validate a staged PDF.
-2. Persist the upload attempt before promotion.
-3. Acquire the object lock and validate the active staging claim
-   inside the promotion transaction.
-4. Promote the original and transition the attempt to READY.
-5. In a separate transaction, conditionally publish the attempt
-   and insert object, document and version metadata.
-6. Return HTTP 201 only after metadata transaction completion.
+1. Validate the storage root and register the durable attempt.
+2. Acquire the object lock and validate the active staging claim.
+3. Stream and validate the deterministic registered staging file.
+4. Revalidate the claim inside the promotion transaction.
+5. Promote the original and transition the attempt to READY.
+6. Release the object lock before metadata publication.
+7. Publish the attempt and metadata in a separate transaction.
+8. Return HTTP 201 only after metadata transaction completion.
 
 Recovery obtains a durable claim, acquires the object lock,
 revalidates ownership and checks persisted object metadata.
@@ -298,13 +298,55 @@ Reproduction from apps/backend:
 - Client retry idempotency is outside this experiment.
 - Results precede committed-head verification.
 
+## Registered staging remediation
+
+Date: 2026-12-20
+
+Branch: test/DG-007-pre-registration-staging
+
+Base commit: 0cff5e5
+
+The original characterization reproduced an unregistered
+staging artifact surviving process termination and scheduled recovery.
+The owner approved registration before staging to close this gap.
+
+| Scenario | Observed result |
+|---|---|
+| Registration INSERT blocked | No staging file created |
+| Registered staging writer terminated | Staged bytes persist initially |
+| Scheduled recovery after accelerated lease expiry | Registered staging reclaimed |
+| Legacy anonymous staging artifact | Preserved |
+| Existing deterministic staging path | Overwrite rejected |
+| Directory at expected staging file path | Cleanup rejected |
+| Recovery claims while uploader holds lock | File remains preserved |
+| Stale uploader attempts promotion | Rejected with status 503 |
+| Recovery after uploader releases lock | RECLAIMED |
+
+The staging writer uses actual storage and lock classes in an
+independent JVM. Its durable attempt is registered by the fixture.
+The integrated contention test uses threads in one application JVM.
+
+### Execution evidence
+
+- Initial gap characterization passed in 17 seconds.
+- Registered staging crash recovery passed in 15 seconds.
+- Expired staging claim and storage safety tests passed in 12 seconds.
+- Three additional combined executions passed in 27, 28 and 25 seconds.
+- Clean full regression: 79 tests passed.
+- Failures: 0; errors: 0; skipped: 0.
+- Clean regression build duration: 73 seconds.
+
+No database migration or API contract change was required.
+Automatic reclamation remains restricted to the existing dev scope.
+Results precede committed-head verification.
+
 ## Remaining verification
 
 - Additional process-termination windows and natural lease expiry.
 - Integrated upload/recovery contention across independent application JVMs.
 - Power-loss durability and filesystem synchronization.
 - Actual JDBC transport-level commit acknowledgement fault injection.
-- Staging-file reconciliation before attempt registration.
+- Offline reconciliation of historical anonymous staging artifacts.
 - Physical quarantine and retention.
 - Connection-pool contention, lock accumulation and throughput.
 - Backup and restore consistency.

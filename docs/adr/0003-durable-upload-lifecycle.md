@@ -35,7 +35,7 @@ notebook dated 2026-12-19.
 
 ## Decision
 
-Introduce a durable upload_attempt record before promotion.
+Introduce a durable upload_attempt record before creating staging bytes.
 
 Use generated attempt and object identities, immutable final
 storage keys, conditional PostgreSQL transitions, monotonically
@@ -53,11 +53,25 @@ Lifecycle states:
 
 Publication and metadata insertion share one database transaction.
 
-Promotion and recovery coordinate through a per-object JVM lock,
-an operating-system file lock and database claim validation.
+The owner approved the registration-before-staging amendment
+on 2026-12-20 after the unregistered staging gap was reproduced.
+
+Staging, validation and promotion execute under the per-object
+JVM and operating-system file locks.
+The uploader validates its active claim before staging and
+revalidates it inside the promotion transaction.
+
+Staging uses the deterministic .upload-{objectId}.part path.
+Existing staging artifacts must not be overwritten.
+
+Database transactions remain short and do not span streaming
+or PDF validation. Release the object lock before publication
+to permit safe invocation of synchronous recovery.
 
 Recovery checks authoritative stored-object metadata before
-deleting an unpublished original.
+deleting registered staging artifacts or unpublished originals.
+It derives both paths from the durable object identity.
+Unregistered artifacts are not automatically scanned or deleted.
 
 An ambiguous publication outcome must preserve the original
 until authoritative database state can be established.
@@ -123,12 +137,18 @@ Clean committed-head verification remains a separate gate.
 
 ## Limitations
 
-Actual JVM termination and restart against this implementation,
-cross-process locking, power-loss durability, ambiguous commit
-fault injection and sustained-load performance remain unverified.
+Selected JVM crash windows, isolated cross-process locking,
+synthetic ambiguous transaction outcomes and registered
+staging recovery have been verified.
 
-Staging files created before durable attempt registration
-require separate offline reconciliation.
+Natural lease expiry, actual JDBC acknowledgement loss,
+multi-host locking, integrated cross-JVM recovery contention,
+power-loss durability and sustained-load performance remain open.
+
+Historical unregistered staging artifacts require offline review.
+Invalid uploads can leave durable abandoned-attempt records.
+Slow uploads can outlive their lease and fail safely.
+No lease heartbeat is implemented in this remediation.
 
 No claim of production readiness, global exactly-once execution
 or upload request idempotency is made.

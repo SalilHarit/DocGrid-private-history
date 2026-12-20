@@ -254,6 +254,307 @@ class ProcessCrashRecoveryTests {
         }
     }
 
+    /**
+     * Verifies registration ordering and registered staging recovery.
+     * Legacy unregistered artifacts must remain untouched.
+     */
+    @Test
+    @Timeout(value = 240)
+    void registrationPrecedesStagingAndRegisteredCrashArtifactsAreRecovered()
+            throws Exception {
+
+        try (var postgres = PostgreSqlMigrationTests.newPostgres()) {
+
+            postgres.start();
+
+            String jdbcUrl = postgres.getJdbcUrl();
+            String dbUser = postgres.getUsername();
+            String dbPassword = postgres.getPassword();
+
+            Path storage = temp.resolve("staging-objects");
+            Files.createDirectories(storage);
+
+            Process first = null;
+            Process restarted = null;
+
+            try (Connection db = DriverManager.getConnection(
+                    jdbcUrl, dbUser, dbPassword)) {
+
+                int port = freePort();
+
+                first = launch(
+                        jdbcUrl, dbUser, dbPassword,
+                        storage, port, "staging-first", false);
+
+                awaitHealthy(first, port);
+
+                byte[] bytes = pdf();
+
+
+
+                try (Connection blocker = DriverManager.getConnection(
+                        jdbcUrl, dbUser, dbPassword);
+                     var http = client()) {
+
+                    blocker.setAutoCommit(false);
+
+                    long blockerPid = number(
+                            blocker, "SELECT pg_backend_pid()");
+
+                    try (var statement = blocker.createStatement()) {
+                        statement.execute("""
+                                LOCK TABLE docgrid.upload_attempt
+                                IN SHARE MODE
+                                """);
+                    }
+
+                    var pending = http.sendAsync(
+                            uploadRequest(http, port, bytes),
+                            HttpResponse.BodyHandlers.ofString());
+
+                    try {
+                        long deadline = System.nanoTime()
+                                + Duration.ofSeconds(15).toNanos();
+
+                        long waiter = 0;
+
+                        String waiterQuery = """
+                                SELECT COALESCE(min(pid), 0)
+                                FROM pg_locks
+                                WHERE relation =
+                                    'docgrid.upload_attempt'::regclass
+                                  AND mode = 'RowExclusiveLock'
+                                  AND NOT granted
+                                  AND %d = ANY(pg_blocking_pids(pid))
+                                """.formatted(blockerPid);
+
+                        while (System.nanoTime() < deadline) {
+
+                            assertThat(pending.isDone())
+                                    .as("Upload still blocked")
+                                    .isFalse();
+
+                            waiter = number(db, waiterQuery);
+
+                            if (waiter != 0) {
+                                break;
+                            }
+
+                            Thread.sleep(20);
+                        }
+
+                        assertThat(waiter)
+                                .as("Blocked registration INSERT")
+                                .isPositive();
+
+                        try (var paths = Files.list(storage)) {
+
+                            var stagedFiles = paths
+                                    .filter(path ->
+                                            path.getFileName().toString()
+                                                    .startsWith(".upload-"))
+                                    .filter(path ->
+                                            path.getFileName().toString()
+                                                    .endsWith(".part"))
+                                    .toList();
+
+                            assertThat(stagedFiles).isEmpty();
+                        }
+
+
+                        assertThat(number(db, """
+                                SELECT count(*)
+                                FROM docgrid.upload_attempt
+                                """)).isZero();
+
+                        stop(first);
+
+                        // Prevent a disconnected backend from completing
+                        // the queued INSERT after the barrier is released.
+                        String sessionQuery =
+                                "SELECT count(*) FROM pg_stat_activity"
+                                + " WHERE pid = " + waiter;
+
+                        if (number(db, sessionQuery) != 0) {
+
+                            try (var statement = db.createStatement()) {
+                                statement.execute(
+                                        "SELECT pg_terminate_backend("
+                                        + waiter + ")");
+                            }
+
+                            await(Duration.ofSeconds(10),
+                                    () -> number(db, sessionQuery) == 0);
+                        }
+
+                    } finally {
+                        pending.cancel(true);
+                        stop(first);
+                        blocker.rollback();
+                    }
+                }
+
+                assertThat(number(db, """
+                        SELECT count(*) FROM docgrid.upload_attempt
+                        """)).isZero();
+
+                assertNoMetadata(db);
+
+
+                // Positive control: a registered expired attempt
+                // that the scheduled recovery worker must reclaim.
+                UUID controlAttempt = UUID.randomUUID();
+                UUID controlObject = UUID.randomUUID();
+
+                String controlKey =
+                        controlObject + "/original.pdf";
+
+                Path controlStaged = storage.resolve(
+                        ".upload-" + controlObject + ".part");
+
+                Path legacy = storage.resolve(
+                        ".upload-legacy-fixture.part");
+
+                Files.write(legacy, bytes);
+
+                try (var insert = db.prepareStatement("""
+                        INSERT INTO docgrid.upload_attempt (
+                            id, object_id, storage_key, state,
+                            claim_token, lease_expires_at
+                        )
+                        VALUES (
+                            ?, ?, ?, 'STAGING', 1,
+                            clock_timestamp() + interval '5 minutes'
+                        )
+                        """)) {
+
+                    insert.setObject(1, controlAttempt);
+                    insert.setObject(2, controlObject);
+                    insert.setString(3, controlKey);
+
+                    assertThat(insert.executeUpdate()).isEqualTo(1);
+                }
+
+                // Independently terminate a registered staging writer
+                // after the first write and before stream completion.
+                Path signal = temp.resolve("registered-stage-blocked");
+
+                Process writer = launchStagingProbe(
+                        storage, controlObject, signal);
+
+                try {
+                    await(Duration.ofSeconds(10), () ->
+                            Files.exists(signal) || !writer.isAlive());
+
+                    assertThat(signal)
+                            .as(Files.readString(
+                                    temp.resolve("staging-probe.log")))
+                            .exists();
+
+                    assertThat(writer.isAlive()).isTrue();
+
+                    assertThat(Files.readString(controlStaged))
+                            .isEqualTo("registered-staging-fixture");
+
+                } finally {
+                    stop(writer);
+                }
+
+                assertThat(controlStaged).exists();
+
+                try (var expire = db.prepareStatement("""
+                        UPDATE docgrid.upload_attempt
+                        SET lease_expires_at =
+                            clock_timestamp() - interval '1 second'
+                        WHERE id = ?
+                          AND state = 'STAGING'
+                        """)) {
+
+                    expire.setObject(1, controlAttempt);
+
+                    assertThat(expire.executeUpdate()).isEqualTo(1);
+                }
+
+                int restartPort = freePort();
+
+                restarted = launch(
+                        jdbcUrl, dbUser, dbPassword,
+                        storage, restartPort,
+                        "staging-restarted", true);
+
+                awaitHealthy(restarted, restartPort);
+
+                String stateQuery =
+                        "SELECT state FROM docgrid.upload_attempt"
+                        + " WHERE id = '" + controlAttempt + "'";
+
+                await(Duration.ofSeconds(20),
+                        () -> "RECLAIMED".equals(value(db, stateQuery)));
+
+                assertThat(controlStaged).doesNotExist();
+
+                // Recovery derives its targets from durable records.
+                // Historical anonymous artifacts require manual review.
+                assertThat(Files.readAllBytes(legacy))
+                        .isEqualTo(bytes);
+
+
+                assertThat(number(db, """
+                        SELECT count(*) FROM docgrid.upload_attempt
+                        """)).isEqualTo(1);
+
+                assertNoMetadata(db);
+
+                System.out.println(
+                        "RESULT=REGISTERED_STAGING_CRASH_RECOVERED");
+
+            } finally {
+                stop(first);
+                stop(restarted);
+            }
+        }
+    }
+
+    private Process launchStagingProbe(
+            Path storage, UUID objectId, Path signal)
+            throws Exception {
+
+        var locations = new java.util.ArrayList<String>();
+
+        for (Class<?> type : List.of(
+                RegisteredStagingProbe.class,
+                com.codeforgelabs.docgrid.storage.LocalUploadStorage.class,
+                org.slf4j.LoggerFactory.class,
+                org.springframework.core.io.Resource.class,
+                org.springframework.web.server.ResponseStatusException.class,
+                org.springframework.beans.factory.annotation.Value.class,
+                org.springframework.context.annotation.Profile.class)) {
+
+            locations.add(Path.of(type.getProtectionDomain()
+                    .getCodeSource()
+                    .getLocation()
+                    .toURI()).toString());
+        }
+
+        String classpath = String.join(
+                java.io.File.pathSeparator, locations);
+
+        String java = Path.of(
+                System.getProperty("java.home"), "bin",
+                System.getProperty("os.name").startsWith("Windows")
+                        ? "java.exe" : "java").toString();
+
+        return new ProcessBuilder(
+                java, "-cp", classpath,
+                RegisteredStagingProbe.class.getName(),
+                storage.toAbsolutePath().toString(),
+                objectId.toString(),
+                signal.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .redirectOutput(
+                        temp.resolve("staging-probe.log").toFile())
+                .start();
+    }
     private Process launch(
             String jdbcUrl, String dbUser, String dbPassword,
             Path storage, int port, String label, boolean recovery)
@@ -459,6 +760,71 @@ class ProcessCrashRecoveryTests {
                 throw new IllegalStateException(
                         "Child JVM could not be stopped");
             }
+        }
+    }
+}
+
+/**
+ * Test-only independent staging writer. The parent fixture registers
+ * the durable attempt before launching this process.
+ */
+class RegisteredStagingProbe {
+
+    public static void main(String[] args) throws Exception {
+
+        Path storage = Path.of(args[0]);
+        UUID objectId = UUID.fromString(args[1]);
+        Path signal = Path.of(args[2]);
+
+        var files =
+                new com.codeforgelabs.docgrid.storage.LocalUploadStorage(
+                        storage.toString());
+
+        var locks =
+                new com.codeforgelabs.docgrid.storage.ObjectFileLock(
+                        storage);
+
+        byte[] payload = "registered-staging-fixture"
+                .getBytes(StandardCharsets.UTF_8);
+
+        try (var ignored = locks.acquire(objectId);
+             var input = new java.io.InputStream() {
+
+                 private boolean supplied;
+
+                 @Override
+                 public int read() {
+                     throw new UnsupportedOperationException();
+                 }
+
+                 @Override
+                 public int read(byte[] buffer, int offset, int length)
+                         throws java.io.IOException {
+
+                     if (!supplied) {
+                         supplied = true;
+                         System.arraycopy(
+                                 payload, 0, buffer, offset, payload.length);
+
+                         return payload.length;
+                     }
+
+                     Files.createFile(signal);
+
+                     try {
+                         new java.util.concurrent.CountDownLatch(1)
+                                 .await();
+                     } catch (InterruptedException failure) {
+                         Thread.currentThread().interrupt();
+                         throw new java.io.IOException(failure);
+                     }
+
+                     return -1;
+                 }
+             };
+             var staged = files.stage(input, 1024, objectId)) {
+            throw new IllegalStateException(
+                    "Staging writer should have been terminated");
         }
     }
 }

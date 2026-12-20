@@ -27,7 +27,12 @@ add these application arguments to the documented startup:
 
 The worker discovers at most 25 candidates per invocation.
 It uses durable claims and revalidates ownership before
-reclaiming an unpublished original.
+reclaiming registered staging files and unpublished originals.
+
+Registered staging paths use .upload-{objectId}.part.
+An expired uploader cannot promote after losing its claim.
+Historical anonymous staging files require offline review.
+Never remove a staging artifact based only on its age.
 
 Do not enable this configuration against real client data.
 

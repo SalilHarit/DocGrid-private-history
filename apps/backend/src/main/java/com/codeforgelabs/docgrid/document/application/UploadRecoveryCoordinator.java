@@ -86,6 +86,7 @@ public class UploadRecoveryCoordinator {
                 }
 
                 try {
+                    storage.deleteStagedForRecovery(objectId);
                     storage.deleteOriginalForRecovery(objectId);
                 } catch (IOException failure) {
                     throw new RecoveryIoFailure(failure);

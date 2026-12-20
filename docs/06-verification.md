@@ -132,6 +132,12 @@ unpublished originals are reclaimed after accelerated lease expiry.
 The clean working-tree regression passed 75 tests.
 Actual JDBC transport-level acknowledgement loss remains unverified.
 
+The owner-approved registration-before-staging amendment
+verified durable staging ownership, crash reclamation, preservation
+of anonymous artifacts, collision rejection and expired-claim fencing.
+The clean regression passed 79 tests, and three additional combined
+staging recovery executions passed.
+
 Natural lease expiry, power-loss durability, integrated
 cross-process recovery contention and production readiness
 remain unverified.

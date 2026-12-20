@@ -798,6 +798,182 @@ class DocumentUploadTests {
         System.out.println("RESULT=AMBIGUOUS_COMMIT_ORIGINAL_PRESERVED");
     }
 
+    @Test
+    @org.junit.jupiter.api.Timeout(60)
+    void expiredStagingClaimCannotPromoteOrRaceRecovery(
+            @Autowired com.codeforgelabs.docgrid.document.application.DocumentUploadService service,
+            @Autowired com.codeforgelabs.docgrid.document.application.UploadRecoveryCoordinator recovery)
+            throws Exception {
+
+        byte[] bytes = pdf();
+
+        long documentsBefore = documentCount();
+
+        var attemptsBefore = new java.util.HashSet<>(
+                jdbc.queryForList(
+                        "SELECT id FROM docgrid.upload_attempt",
+                        UUID.class));
+
+        CountDownLatch staged = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        var input = new java.io.InputStream() {
+
+            private boolean supplied;
+
+            @Override
+            public int read() {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public int read(byte[] buffer, int offset, int length)
+                    throws IOException {
+
+                if (!supplied) {
+                    supplied = true;
+                    System.arraycopy(bytes, 0, buffer, offset, bytes.length);
+                    return bytes.length;
+                }
+
+                staged.countDown();
+
+                try {
+                    if (!release.await(20, TimeUnit.SECONDS)) {
+                        throw new IOException(
+                                "Staging release timed out");
+                    }
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(failure);
+                }
+
+                return -1;
+            }
+        };
+
+        try (var executor = Executors.newFixedThreadPool(2)) {
+
+            try {
+                var uploader = executor.submit(() ->
+                        service.upload(
+                                input, 1024 * 1024,
+                                "expired-staging.pdf",
+                                "upload-fixture"));
+
+                assertThat(staged.await(10, TimeUnit.SECONDS))
+                        .isTrue();
+
+                var newAttempts = jdbc.queryForList(
+                        "SELECT id FROM docgrid.upload_attempt",
+                        UUID.class);
+
+                newAttempts.removeAll(attemptsBefore);
+
+                assertThat(newAttempts).hasSize(1);
+
+                UUID attemptId = newAttempts.get(0);
+
+                var attempt = jdbc.queryForMap("""
+                        SELECT object_id, storage_key, state
+                        FROM docgrid.upload_attempt
+                        WHERE id = ?
+                        """, attemptId);
+
+                UUID objectId = (UUID) attempt.get("object_id");
+                String key = (String) attempt.get("storage_key");
+
+                Path stagedFile = root().resolve(
+                        ".upload-" + objectId + ".part");
+
+                assertThat(attempt.get("state"))
+                        .isEqualTo("STAGING");
+
+                assertThat(Files.readAllBytes(stagedFile))
+                        .isEqualTo(bytes);
+
+                assertThat(recovery.recover(
+                        attemptId, objectId, key)).isFalse();
+
+                assertThat(jdbc.update("""
+                        UPDATE docgrid.upload_attempt
+                        SET lease_expires_at =
+                            clock_timestamp() - interval '1 second'
+                        WHERE id = ?
+                        """, attemptId)).isEqualTo(1);
+
+                var reclaimer = executor.submit(() ->
+                        recovery.recover(
+                                attemptId, objectId, key));
+
+                long deadline = System.nanoTime()
+                        + Duration.ofSeconds(10).toNanos();
+
+                String observed = null;
+
+                while (System.nanoTime() < deadline) {
+
+                    observed = jdbc.queryForObject("""
+                            SELECT state
+                            FROM docgrid.upload_attempt
+                            WHERE id = ?
+                            """, String.class, attemptId);
+
+                    if ("RECLAIM_PENDING".equals(observed)) {
+                        break;
+                    }
+
+                    Thread.sleep(20);
+                }
+
+                assertThat(observed)
+                        .isEqualTo("RECLAIM_PENDING");
+
+                // Recovery owns the DB claim but cannot access the
+                // filesystem while the staging uploader holds its lock.
+                assertThat(reclaimer.isDone()).isFalse();
+
+                assertThat(Files.readAllBytes(stagedFile))
+                        .isEqualTo(bytes);
+
+                release.countDown();
+
+                assertThatThrownBy(() ->
+                        uploader.get(10, TimeUnit.SECONDS))
+                        .isInstanceOfSatisfying(
+                                java.util.concurrent.ExecutionException.class,
+                                failure -> assertThat(failure.getCause())
+                                        .isInstanceOfSatisfying(
+                                                org.springframework.web.server.ResponseStatusException.class,
+                                                status -> assertThat(
+                                                        status.getStatusCode().value())
+                                                        .isEqualTo(503)));
+
+                assertThat(reclaimer.get(10, TimeUnit.SECONDS))
+                        .isTrue();
+
+                assertThat(stagedFile).doesNotExist();
+                assertThat(root().resolve(key)).doesNotExist();
+
+                assertThat(documentCount())
+                        .isEqualTo(documentsBefore);
+
+                assertThat(jdbc.queryForObject("""
+                        SELECT state
+                        FROM docgrid.upload_attempt
+                        WHERE id = ?
+                        """, String.class, attemptId))
+                        .isEqualTo("RECLAIMED");
+
+                System.out.println(
+                        "RESULT=EXPIRED_STAGING_CLAIM_SAFELY_FENCED");
+
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
     private JsonNode upload(HttpClient client, byte[] bytes, String authorization, JsonNode token) throws Exception {
         var response = post(client, "fixture.pdf", bytes, authorization, token);
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);
