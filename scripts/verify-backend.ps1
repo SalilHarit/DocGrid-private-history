@@ -31,7 +31,21 @@ if ($LASTEXITCODE -ne 0 -or $engine -ne 'linux') {
 Write-Host "Verifying commit $commit"
 Push-Location $backend
 try {
-    .\gradlew.bat --no-daemon clean build
+    $isWindowsHost = (
+        [Environment]::OSVersion.Platform -eq
+        [PlatformID]::Win32NT
+    )
+
+    if ($isWindowsHost) {
+        $wrapperCommand = Join-Path $backend 'gradlew.bat'
+    } else {
+        $wrapperCommand = Join-Path $backend 'gradlew'
+    }
+
+    Write-Host "Platform: $([Environment]::OSVersion.Platform)"
+    Write-Host "Gradle wrapper: $wrapperCommand"
+
+    & $wrapperCommand --no-daemon --no-build-cache --rerun-tasks clean build
     if ($LASTEXITCODE -ne 0) {
         throw 'Backend build failed. See apps/backend/build/reports/tests if Gradle generated a test report.'
     }
