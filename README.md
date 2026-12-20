@@ -134,3 +134,19 @@ published documents or referenced originals.
 
 See the [operations runbook](docs/09-operations.md#m02-development-upload-recovery)
 for inspection, incident handling and offline reconciliation.
+
+## Backend continuous integration
+
+The [Backend CI workflow](.github/workflows/backend-ci.yml) runs on Ubuntu 24.04 with Java 21 and Docker.
+
+Triggers: pull requests targeting main, pushes to main and manual dispatch.
+
+For local verification, run `./scripts/verify-backend.ps1` from a clean checkout with Java 21 and Docker available.
+
+The script selects the appropriate Windows or Linux Gradle wrapper.
+
+Hosted runs provide test summaries and retain generated reports for seven days. See the repository Actions tab.
+
+The initial Windows regression passed 70 tests across 13 classes. Hosted Linux acceptance and failure propagation remain pending.
+
+See [verification](docs/06-verification.md) for evidence and limitations.
