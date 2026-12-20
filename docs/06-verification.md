@@ -114,8 +114,13 @@ across 13 classes with no failures, errors or skips.
 See [M02 recovery review](m02-upload-recovery-review.md)
 for test inventory, commands, observed outcomes and limits.
 
-The result does not establish actual process-restart recovery,
-power-loss durability, cross-process locking or production
-readiness. Clean committed-head verification remains required.
+A subsequent DG-007 process-crash experiment verified recovery
+after forced JVM termination during metadata publication.
+The clean working-tree regression passed 71 tests, and five
+additional targeted executions passed.
+
+Natural lease expiry, power-loss durability, cross-process
+filesystem locking and production readiness remain unverified.
+Clean committed-head verification remains required.
 
 Normative M04 T05 and T06 remain unchanged.
