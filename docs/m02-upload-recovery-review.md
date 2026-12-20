@@ -247,12 +247,63 @@ Reproduction from apps/backend:
 - Results precede committed-head verification.
 - Hosted CI remains deferred.
 
+## Ambiguous transaction outcome verification
+
+Date: 2026-12-20
+
+Branch: test/DG-007-ambiguous-commit
+
+Base commit: f719a36
+
+Scope: DG-007 / FR-002 / T03 / ADR-0003.
+
+DocumentUploadTests.reconcilesAmbiguousCommitOutcome
+uses the real Spring transaction manager and PostgreSQL.
+A test-only decorator commits or rolls back the publication
+transaction before throwing a synthetic TransactionSystemException.
+
+| Scenario | Observed result |
+|---|---|
+| Commit followed by synthetic failure | Service reports 503 |
+| Committed attempt | PUBLISHED |
+| Committed original | Preserved and downloadable |
+| Recovery of published attempt | Rejected |
+| Rollback followed by synthetic failure | Service reports 503 |
+| Rolled-back attempt | READY with original retained |
+| Recovery before lease expiry | Rejected |
+| Recovery after accelerated expiry | RECLAIMED |
+| Recovered attempt token and cleanup count | 2 and 1 |
+
+### Execution evidence
+
+- Initial commit-only experiment passed in 35 seconds.
+- Both parameterized cases passed in 29 seconds.
+- Full clean regression: 75 tests passed.
+- Failures: 0; errors: 0; skipped: 0.
+- Clean regression build duration: 113 seconds.
+
+Reproduction from apps/backend:
+
+    .\gradlew.bat test --tests "*DocumentUploadTests.reconcilesAmbiguousCommitOutcome"
+
+    .\gradlew.bat clean test
+
+### Limitations
+
+- Synthetic transaction-manager boundary exception.
+- Actual JDBC transport-level acknowledgement loss remains unverified.
+- Publication transaction identified by its five-second timeout.
+- Upload service called directly; download verified through HTTP.
+- Lease expiry accelerated through fixture database update.
+- Client retry idempotency is outside this experiment.
+- Results precede committed-head verification.
+
 ## Remaining verification
 
 - Additional process-termination windows and natural lease expiry.
 - Integrated upload/recovery contention across independent application JVMs.
 - Power-loss durability and filesystem synchronization.
-- End-to-end ambiguous database commit fault injection.
+- Actual JDBC transport-level commit acknowledgement fault injection.
 - Staging-file reconciliation before attempt registration.
 - Physical quarantine and retention.
 - Connection-pool contention, lock accumulation and throughput.

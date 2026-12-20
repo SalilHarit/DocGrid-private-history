@@ -570,6 +570,234 @@ class DocumentUploadTests {
         }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void reconcilesAmbiguousCommitOutcome(
+            boolean commitFirst,
+            @Autowired com.codeforgelabs.docgrid.storage.LocalUploadStorage storage,
+            @Autowired com.codeforgelabs.docgrid.storage.ObjectFileLock objectLock,
+            @Autowired com.codeforgelabs.docgrid.document.application.UploadRecoveryCoordinator recovery,
+            @Autowired org.springframework.transaction.PlatformTransactionManager realManager)
+            throws Exception {
+
+        class LostAcknowledgementManager
+                implements org.springframework.transaction.PlatformTransactionManager {
+
+            private org.springframework.transaction.TransactionStatus target;
+            private boolean injected;
+
+            @Override
+            public org.springframework.transaction.TransactionStatus getTransaction(
+                    org.springframework.transaction.TransactionDefinition definition) {
+
+                var status = realManager.getTransaction(definition);
+
+                // Metadata publication uses a five-second timeout.
+                // Promotion uses a separate thirty-second transaction.
+                if (definition != null && definition.getTimeout() == 5) {
+                    target = status;
+                }
+
+                return status;
+            }
+
+            @Override
+            public void commit(
+                    org.springframework.transaction.TransactionStatus status) {
+
+                if (status == target && !commitFirst) {
+                    realManager.rollback(status);
+                } else {
+                    realManager.commit(status);
+                }
+
+                if (status == target) {
+                    injected = true;
+
+                    throw new org.springframework.transaction.TransactionSystemException(
+                            "Synthetic lost commit acknowledgement");
+                }
+            }
+
+            @Override
+            public void rollback(
+                    org.springframework.transaction.TransactionStatus status) {
+
+                realManager.rollback(status);
+            }
+        }
+
+        var manager = new LostAcknowledgementManager();
+
+        var service =
+                new com.codeforgelabs.docgrid.document.application.DocumentUploadService(
+                        storage,
+                        uploadAttempts,
+                        recovery,
+                        objectLock,
+                        jdbc,
+                        manager);
+
+        byte[] bytes = pdf();
+
+        byte[] digest = MessageDigest.getInstance("SHA-256")
+                .digest(bytes);
+
+        long before = documentCount();
+
+        var attemptIdsBefore = new java.util.HashSet<>(
+                jdbc.queryForList(
+                        "SELECT id FROM docgrid.upload_attempt",
+                        UUID.class));
+
+        assertThatThrownBy(() ->
+                service.upload(
+                        new java.io.ByteArrayInputStream(bytes),
+                        1024 * 1024,
+                        "ambiguous-commit.pdf",
+                        "upload-fixture"))
+                .isInstanceOfSatisfying(
+                        org.springframework.web.server.ResponseStatusException.class,
+                        failure -> assertThat(failure.getStatusCode().value())
+                                .isEqualTo(503));
+
+        assertThat(manager.injected)
+                .as("Failure injected after real commit or rollback")
+                .isTrue();
+
+        if (!commitFirst) {
+
+            assertThat(documentCount()).isEqualTo(before);
+
+            assertThat(jdbc.queryForObject("""
+                    SELECT count(*)
+                    FROM docgrid.stored_object
+                    WHERE sha256 = ?
+                    """, Long.class, digest)).isZero();
+
+            var newAttempts = jdbc.queryForList(
+                    "SELECT id FROM docgrid.upload_attempt",
+                    UUID.class);
+
+            newAttempts.removeAll(attemptIdsBefore);
+
+            assertThat(newAttempts).hasSize(1);
+
+            UUID attemptId = newAttempts.get(0);
+
+            var attempt = jdbc.queryForMap("""
+                    SELECT object_id, storage_key, state,
+                           claim_token, cleanup_attempts
+                    FROM docgrid.upload_attempt
+                    WHERE id = ?
+                    """, attemptId);
+
+            UUID objectId = (UUID) attempt.get("object_id");
+            String key = (String) attempt.get("storage_key");
+
+            assertThat(attempt.get("state")).isEqualTo("READY");
+            assertThat(Files.readAllBytes(root().resolve(key)))
+                    .isEqualTo(bytes);
+
+            assertThat(recovery.recover(attemptId, objectId, key))
+                    .isFalse();
+
+            // Accelerate expiry in the isolated test fixture.
+            assertThat(jdbc.update("""
+                    UPDATE docgrid.upload_attempt
+                    SET lease_expires_at =
+                        clock_timestamp() - interval '1 second'
+                    WHERE id = ?
+                    """, attemptId)).isEqualTo(1);
+
+            assertThat(recovery.recover(attemptId, objectId, key))
+                    .isTrue();
+
+            assertThat(root().resolve(key)).doesNotExist();
+
+            var reclaimed = jdbc.queryForMap("""
+                    SELECT state, claim_token, cleanup_attempts
+                    FROM docgrid.upload_attempt
+                    WHERE id = ?
+                    """, attemptId);
+
+            assertThat(reclaimed.get("state"))
+                    .isEqualTo("RECLAIMED");
+
+            assertThat(((Number) reclaimed.get("claim_token")).longValue())
+                    .isEqualTo(2L);
+
+            assertThat(((Number) reclaimed.get("cleanup_attempts")).intValue())
+                    .isEqualTo(1);
+
+            assertThat(documentCount()).isEqualTo(before);
+
+            System.out.println(
+                    "RESULT=AMBIGUOUS_ROLLBACK_RECOVERED");
+
+            return;
+        }
+
+        assertThat(documentCount())
+                .isEqualTo(before + 1);
+
+        var persisted = jdbc.queryForMap("""
+                SELECT a.id AS attempt_id,
+                       a.state,
+                       a.claim_token,
+                       a.cleanup_attempts,
+                       o.id AS object_id,
+                       o.storage_key,
+                       d.id AS document_id
+                FROM docgrid.upload_attempt a
+                JOIN docgrid.stored_object o ON o.id = a.object_id
+                JOIN docgrid.document_version v ON v.object_id = o.id
+                JOIN docgrid.document d ON d.id = v.document_id
+                WHERE o.sha256 = ?
+                """, digest);
+
+        UUID attemptId = (UUID) persisted.get("attempt_id");
+        UUID objectId = (UUID) persisted.get("object_id");
+        UUID documentId = (UUID) persisted.get("document_id");
+
+        String key = (String) persisted.get("storage_key");
+
+        assertThat(persisted.get("state"))
+                .isEqualTo("PUBLISHED");
+
+        assertThat(((Number) persisted.get("claim_token")).longValue())
+                .isEqualTo(1L);
+
+        assertThat(((Number) persisted.get("cleanup_attempts")).intValue())
+                .isZero();
+
+        assertThat(Files.readAllBytes(root().resolve(key)))
+                .isEqualTo(bytes);
+
+        // Recovery must not reclaim an already-published original.
+        assertThat(recovery.recover(attemptId, objectId, key))
+                .isFalse();
+
+        assertThat(Files.readAllBytes(root().resolve(key)))
+                .isEqualTo(bytes);
+
+        // A committed document must remain accessible to its owner.
+        try (var http = client()) {
+
+            var response = http.send(
+                    readRequest("/" + documentId + "/content", BASIC),
+                    HttpResponse.BodyHandlers.ofByteArray());
+
+            assertThat(response.statusCode())
+                    .isEqualTo(200);
+
+            assertThat(response.body())
+                    .isEqualTo(bytes);
+        }
+
+        System.out.println("RESULT=AMBIGUOUS_COMMIT_ORIGINAL_PRESERVED");
+    }
+
     private JsonNode upload(HttpClient client, byte[] bytes, String authorization, JsonNode token) throws Exception {
         var response = post(client, "fixture.pdf", bytes, authorization, token);
         assertThat(response.statusCode()).as(response.body()).isEqualTo(201);

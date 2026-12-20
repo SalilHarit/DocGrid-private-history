@@ -125,6 +125,13 @@ release and forced-termination release.
 The clean regression passed 73 tests and five additional
 targeted executions passed.
 
+Transaction-manager fault injection verified both committed
+and rolled-back publication outcomes under a simulated ambiguous
+transaction exception. Committed originals remain accessible;
+unpublished originals are reclaimed after accelerated lease expiry.
+The clean working-tree regression passed 75 tests.
+Actual JDBC transport-level acknowledgement loss remains unverified.
+
 Natural lease expiry, power-loss durability, integrated
 cross-process recovery contention and production readiness
 remain unverified.
