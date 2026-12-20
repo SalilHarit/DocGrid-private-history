@@ -224,3 +224,19 @@ Merge revision:
 e1a19de2bb2f7c2227c4a346467773ae89498c12
 
 See [M04 milestone closure](m04-owner-closure.md).
+
+## DG-012 module and contention verification
+
+- Eight architecture rules passed.
+- Nine timestamp regression cases reproduced and fixed.
+- Full working-tree regression: 274 tests across 31 classes.
+- 5800 benchmark jobs completed with verified results.
+- Two pre-fix unexpected retries; zero across 2000
+  post-fix benchmark jobs.
+- 360 measured mixed-workload foreground requests succeeded.
+- No measured foreground capacity rejections.
+
+See [DG-012 review](dg012-module-verification-review.md)
+for configuration, metrics, defect evidence and limitations.
+
+Final committed-head verification and owner acceptance pending.

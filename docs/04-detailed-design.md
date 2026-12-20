@@ -118,3 +118,18 @@ attempt records, execution and terminal-state transitions
 remain DG-011 responsibilities.
 
 See dg010-durable-job-submission-review.md.
+
+## M05 timestamp chronology
+
+Persisted job update timestamps must not regress.
+
+Job lifecycle repository updates preserve the existing
+updated_at value when the database clock is earlier.
+
+Attempt start and end timestamps preserve recorded
+chronology. Existing database constraints remain enforced.
+
+This mechanism does not make lease expiry or scheduling
+monotonic across database wall-clock discontinuities.
+
+See dg012-module-verification-review.md.

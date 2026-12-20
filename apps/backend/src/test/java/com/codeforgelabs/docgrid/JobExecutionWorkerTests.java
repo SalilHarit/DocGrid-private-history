@@ -61,6 +61,12 @@ class JobExecutionWorkerTests {
             Outcome.EXTRACTED,
             "Worker fixture");
 
+    private final LocalJobResultStorage.ResultContent publishedContent =
+            new LocalJobResultStorage.ResultContent(
+                    result.documentId(),
+                    result.outcome().name(),
+                    result.text());
+
     private final String key =
             LocalJobResultStorage.keyFor(
                     claim.jobId(), claim.leaseToken());
@@ -110,7 +116,7 @@ class JobExecutionWorkerTests {
                 claim.jobId(), claim.leaseToken());
 
         order.verify(storage).publish(
-                claim.jobId(), claim.leaseToken(), result);
+                claim.jobId(), claim.leaseToken(), publishedContent);
 
         order.verify(repository).complete(
                 claim.jobId(), claim.leaseToken(), key);
@@ -203,7 +209,7 @@ class JobExecutionWorkerTests {
         successfulExtraction();
 
         when(storage.publish(
-                claim.jobId(), claim.leaseToken(), result))
+                claim.jobId(), claim.leaseToken(), publishedContent))
                 .thenThrow(new IOException("Injected IO failure"));
 
         when(repository.fail(
@@ -443,7 +449,7 @@ class JobExecutionWorkerTests {
             throws IOException {
 
         when(storage.publish(
-                claim.jobId(), claim.leaseToken(), result))
+                claim.jobId(), claim.leaseToken(), publishedContent))
                 .thenReturn(
                         new PublishedResult(
                                 key, 100, "fixture-digest"));

@@ -171,3 +171,18 @@ Idempotency-Key header and an owned document version ID.
 Jobs return QUEUED. Worker execution is not yet enabled.
 
 See [DG-010 review](docs/dg010-durable-job-submission-review.md).
+
+## Module verification (M05)
+
+M04 is owner accepted.
+
+DG-012 introduces automated module dependency checks
+and a controlled resource contention benchmark baseline.
+
+Local verification includes 274 backend tests, 5800
+verified benchmark jobs, PostgreSQL timestamp regression
+tests, JVM profiling and mixed HTTP/background workloads.
+
+See [DG-012 engineering review](docs/dg012-module-verification-review.md).
+
+M05 owner acceptance remains pending.

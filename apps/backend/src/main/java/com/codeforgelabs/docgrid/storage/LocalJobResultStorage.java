@@ -1,6 +1,5 @@
 package com.codeforgelabs.docgrid.storage;
 
-import com.codeforgelabs.docgrid.document.application.DocumentExtractionService.Extraction;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -27,6 +26,13 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 @Profile("dev")
 public class LocalJobResultStorage {
+
+    public record ResultContent(
+            UUID documentId,
+            String outcome,
+            String text) {
+    }
+
 
     private static final String NAMESPACE = "job-results";
 
@@ -59,7 +65,7 @@ public class LocalJobResultStorage {
     public PublishedResult publish(
             UUID jobId,
             UUID leaseToken,
-            Extraction extraction) throws IOException {
+            ResultContent extraction) throws IOException {
 
         Objects.requireNonNull(jobId);
         Objects.requireNonNull(leaseToken);
@@ -79,7 +85,7 @@ public class LocalJobResultStorage {
                         jobId,
                         leaseToken,
                         extraction.documentId(),
-                        extraction.outcome().name(),
+                        extraction.outcome(),
                         extraction.text()));
 
         if (bytes.length > MAX_RESULT_BYTES) {
