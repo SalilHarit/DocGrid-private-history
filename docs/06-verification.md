@@ -205,5 +205,22 @@ The earlier targeted experiment recovered in 59169 ms.
 See [DG-011 review](dg011-job-lifecycle-review.md)
 for experimental details and limitations.
 
-NFR-02 remains partially verified.
-Committed-head verification and owner acceptance are pending.
+FR-007 and NFR-02 remain partially verified.
+
+Canonical committed-head verification passed at
+ff90a7d79f29649bd68ba9b25792b2c8657c7d20.
+
+- 257 tests across 30 classes.
+- Zero failures, errors or skips.
+- Aggregate test duration: 194.32 seconds.
+- Third controlled JVM crash recovery: 59245 ms.
+
+Owner acceptance granted on 2026-12-20.
+CI-01 deferral explicitly accepted.
+
+PR #35 merged at 2026-12-20T13:29:08Z.
+
+Merge revision:
+e1a19de2bb2f7c2227c4a346467773ae89498c12
+
+See [M04 milestone closure](m04-owner-closure.md).

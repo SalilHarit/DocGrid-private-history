@@ -2,8 +2,8 @@
 
 Date: 2026-12-20
 
-Status: Working-tree implementation verified.
-Owner acceptance and committed-head verification pending.
+Status: Owner accepted; committed-head verified.
+PR #35 merged on 2026-12-20.
 
 ## Scope
 
@@ -127,6 +127,7 @@ Observed recovery durations:
 
 - Targeted experiment: 59169 ms.
 - Consolidated regression: 59254 ms.
+- Committed-head regression: 59245 ms.
 
 The original document remained intact.
 The replacement attempt succeeded.
@@ -134,7 +135,7 @@ The previous attempt was marked EXPIRED.
 The authoritative result reference identified the new token.
 Same-key submission replay returned the original job identity.
 
-These are two controlled observations, not an SLA.
+These are three controlled observations, not an SLA.
 
 ## Limitations
 
@@ -178,4 +179,28 @@ Confirm understanding of:
 5. Filesystem publication versus database authority.
 6. Recovery guarantees and remaining failure modes.
 
-Owner approval and clean committed-head evidence pending.
+Owner acceptance granted on 2026-12-20.
+
+Canonical verification command:
+
+    .\scripts\verify-backend.ps1
+
+Verified commit:
+ff90a7d79f29649bd68ba9b25792b2c8657c7d20
+
+- 257 tests across 30 classes.
+- Zero failures, errors or skips.
+- Aggregate test duration: 194.32 seconds.
+- Third controlled crash recovery: 59245 ms.
+- Original document and logical job identity preserved.
+- Replacement attempt selected as authoritative.
+
+PR #35 merged at 2026-12-20T13:29:08Z.
+
+Merge revision:
+e1a19de2bb2f7c2227c4a346467773ae89498c12
+
+Owner explicitly accepted CI-01 deferral and the documented
+development-scope limitations. Hosted CI was not passed.
+
+See m04-owner-closure.md.
