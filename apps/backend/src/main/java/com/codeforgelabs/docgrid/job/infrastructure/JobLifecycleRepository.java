@@ -66,7 +66,7 @@ public class JobLifecycleRepository {
                         progress_done = 0,
                         progress_total = NULL,
                         error_code = NULL,
-                        updated_at = clock_timestamp()
+                        updated_at = GREATEST(updated_at, clock_timestamp())
                     FROM candidate
                     WHERE job.id = candidate.id
                     RETURNING job.id,
@@ -103,13 +103,19 @@ public class JobLifecycleRepository {
 
             jdbc.update("""
                     INSERT INTO docgrid.job_attempt
-                        (id, job_id, attempt_no, worker_id)
-                    VALUES (?, ?, ?, ?)
+                        (id, job_id, attempt_no, worker_id, started_at)
+                    VALUES (?, ?, ?, ?, GREATEST(
+                        clock_timestamp(),
+                        (SELECT updated_at
+                         FROM docgrid.processing_job
+                         WHERE id = ?)
+                    ))
                     """,
                     claim.leaseToken(),
                     claim.jobId(),
                     claim.attemptNumber(),
-                    workerId);
+                    workerId,
+                    claim.jobId());
 
             return Optional.of(claim);
         });
@@ -135,7 +141,7 @@ public class JobLifecycleRepository {
                             UPDATE docgrid.processing_job
                             SET lease_until = clock_timestamp()
                                     + interval '60 seconds',
-                                updated_at = clock_timestamp()
+                                updated_at = GREATEST(updated_at, clock_timestamp())
                             WHERE id = ?
                               AND state = 'RUNNING'
                               AND lease_token = ?
@@ -171,7 +177,7 @@ public class JobLifecycleRepository {
                         error_code = NULL,
                         lease_token = NULL,
                         lease_until = NULL,
-                        updated_at = clock_timestamp()
+                        updated_at = GREATEST(updated_at, clock_timestamp())
                     WHERE id = ?
                       AND state = 'RUNNING'
                       AND lease_token = ?
@@ -224,7 +230,7 @@ public class JobLifecycleRepository {
                             + (? * interval '1 second'),
                         lease_token = NULL,
                         lease_until = NULL,
-                        updated_at = clock_timestamp()
+                        updated_at = GREATEST(updated_at, clock_timestamp())
                     WHERE id = ?
                       AND state = 'RUNNING'
                       AND lease_token = ?
@@ -278,7 +284,7 @@ public class JobLifecycleRepository {
                             UPDATE docgrid.processing_job
                             SET state = 'CANCELLED',
                                 error_code = NULL,
-                                updated_at = clock_timestamp()
+                                updated_at = GREATEST(updated_at, clock_timestamp())
                             WHERE id = ?
                             """, jobId);
 
@@ -290,7 +296,7 @@ public class JobLifecycleRepository {
                     jdbc.update("""
                             UPDATE docgrid.processing_job
                             SET state = 'CANCEL_REQUESTED',
-                                updated_at = clock_timestamp()
+                                updated_at = GREATEST(updated_at, clock_timestamp())
                             WHERE id = ?
                             """, jobId);
 
@@ -331,7 +337,7 @@ public class JobLifecycleRepository {
                         error_code = NULL,
                         lease_token = NULL,
                         lease_until = NULL,
-                        updated_at = clock_timestamp()
+                        updated_at = GREATEST(updated_at, clock_timestamp())
                     WHERE id = ?
                       AND state = 'CANCEL_REQUESTED'
                       AND lease_token = ?
@@ -390,7 +396,7 @@ public class JobLifecycleRepository {
                             + (? * interval '1 second'),
                         lease_token = NULL,
                         lease_until = NULL,
-                        updated_at = clock_timestamp()
+                        updated_at = GREATEST(updated_at, clock_timestamp())
                     WHERE id = ?
                       AND lease_token = ?
                       AND lease_until <= clock_timestamp()
@@ -463,7 +469,7 @@ public class JobLifecycleRepository {
         int updated = jdbc.update("""
                 UPDATE docgrid.job_attempt
                 SET outcome = ?,
-                    ended_at = clock_timestamp()
+                    ended_at = GREATEST(started_at, clock_timestamp())
                 WHERE id = ?
                   AND job_id = ?
                   AND attempt_no = ?

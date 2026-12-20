@@ -143,7 +143,10 @@ public class JobExecutionWorker {
             published = storage.publish(
                     claim.jobId(),
                     claim.leaseToken(),
-                    result);
+                    new LocalJobResultStorage.ResultContent(
+                            result.documentId(),
+                            result.outcome().name(),
+                            result.text()));
 
         } catch (IOException failure) {
 

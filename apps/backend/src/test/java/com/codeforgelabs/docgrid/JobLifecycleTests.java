@@ -1353,6 +1353,213 @@ class JobLifecycleTests {
             UUID owner,
             UUID first) {}
 
+    // Simulate a wall-clock regression without modifying
+    // the operating system or PostgreSQL server clock.
+    private void futureJobTimestamp(UUID job) {
+
+        jdbc.update("""
+                WITH future AS (
+                    SELECT clock_timestamp()
+                        + interval '1 day' AS stamp
+                )
+                UPDATE docgrid.processing_job
+                SET created_at = future.stamp,
+                    updated_at = future.stamp
+                FROM future
+                WHERE id = ?
+                """, job);
+    }
+
+    private void assertJobTimestampPreserved(UUID job) {
+
+        assertThat(jdbc.queryForObject("""
+                SELECT updated_at = created_at
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, Boolean.class, job)).isTrue();
+    }
+
+    @Test
+    void claimPreservesTimestampAfterClockRegression() {
+
+        UUID job = createJob();
+
+        futureJobTimestamp(job);
+
+        var claim = repository.claimNext("clock-regression-worker")
+                .orElseThrow();
+
+        assertThat(claim.jobId()).isEqualTo(job);
+
+        assertJobTimestampPreserved(job);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT a.started_at >= j.created_at
+                FROM docgrid.job_attempt a
+                JOIN docgrid.processing_job j ON j.id = a.job_id
+                WHERE a.id = ?
+                """, Boolean.class, claim.leaseToken())).isTrue();
+    }
+
+    @Test
+    void heartbeatPreservesTimestampAfterClockRegression() {
+
+        var claim = newClaim();
+
+        futureJobTimestamp(claim.jobId());
+
+        assertThat(repository.heartbeat(
+                claim.jobId(), claim.leaseToken())).isTrue();
+
+        assertJobTimestampPreserved(claim.jobId());
+
+        assertState(claim.jobId(), "RUNNING");
+    }
+
+    @Test
+    void completionPreservesTimestampAfterClockRegression() {
+
+        var claim = newClaim();
+
+        futureJobTimestamp(claim.jobId());
+
+        assertThat(repository.complete(
+                claim.jobId(),
+                claim.leaseToken(),
+                resultKey(claim))).isTrue();
+
+        assertJobTimestampPreserved(claim.jobId());
+
+        assertState(claim.jobId(), "SUCCEEDED");
+        assertOutcome(claim, "SUCCEEDED");
+        assertLeaseCleared(claim.jobId());
+    }
+
+    @Test
+    void attemptClosurePreservesTimestampAfterClockRegression() {
+
+        var claim = newClaim();
+
+        jdbc.update("""
+                UPDATE docgrid.job_attempt
+                SET started_at = clock_timestamp()
+                    + interval '1 day'
+                WHERE id = ?
+                """, claim.leaseToken());
+
+        assertThat(repository.complete(
+                claim.jobId(),
+                claim.leaseToken(),
+                resultKey(claim))).isTrue();
+
+        assertThat(jdbc.queryForObject("""
+                SELECT ended_at = started_at
+                FROM docgrid.job_attempt
+                WHERE id = ?
+                """, Boolean.class, claim.leaseToken())).isTrue();
+
+        assertOutcome(claim, "SUCCEEDED");
+        assertLeaseCleared(claim.jobId());
+    }
+
+    @Test
+    void retryPreservesTimestampAfterClockRegression() {
+
+        var claim = newClaim();
+
+        futureJobTimestamp(claim.jobId());
+
+        assertThat(repository.fail(
+                claim.jobId(),
+                claim.leaseToken(),
+                "TEMPORARY_IO",
+                true)).isTrue();
+
+        assertJobTimestampPreserved(claim.jobId());
+
+        assertState(claim.jobId(), "RETRY_WAIT");
+        assertOutcome(claim, "RETRY");
+        assertLeaseCleared(claim.jobId());
+    }
+
+    @Test
+    void queuedCancellationPreservesTimestampAfterClockRegression() {
+
+        UUID job = createJob();
+
+        futureJobTimestamp(job);
+
+        UUID workspace = jdbc.queryForObject("""
+                SELECT workspace_id
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, UUID.class, job);
+
+        UUID owner = jdbc.queryForObject("""
+                SELECT owner_id
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, UUID.class, job);
+
+        assertThat(repository.cancel(job, workspace, owner).name())
+                .isEqualTo("CANCELLED");
+
+        assertJobTimestampPreserved(job);
+        assertState(job, "CANCELLED");
+    }
+
+    @Test
+    void runningCancellationPreservesTimestampAfterClockRegression() {
+
+        var claim = newClaim();
+
+        futureJobTimestamp(claim.jobId());
+
+        assertThat(cancelClaim(claim)).isEqualTo("REQUESTED");
+
+        assertJobTimestampPreserved(claim.jobId());
+
+        assertState(claim.jobId(), "CANCEL_REQUESTED");
+    }
+
+    @Test
+    void cancellationAcknowledgementAfterClockRegression() {
+
+        var claim = newClaim();
+
+        assertThat(cancelClaim(claim)).isEqualTo("REQUESTED");
+
+        futureJobTimestamp(claim.jobId());
+
+        assertThat(repository.acknowledgeCancellation(
+                claim.jobId(),
+                claim.leaseToken())).isTrue();
+
+        assertJobTimestampPreserved(claim.jobId());
+
+        assertState(claim.jobId(), "CANCELLED");
+        assertOutcome(claim, "CANCELLED");
+        assertLeaseCleared(claim.jobId());
+    }
+
+    @Test
+    void recoveryPreservesTimestampAfterClockRegression() {
+
+        var claim = newClaim();
+
+        futureJobTimestamp(claim.jobId());
+
+        expire(claim);
+
+        assertThat(repository.recoverExpired()).isTrue();
+
+        assertJobTimestampPreserved(claim.jobId());
+
+        assertState(claim.jobId(), "RETRY_WAIT");
+        assertOutcome(claim, "EXPIRED");
+        assertLeaseCleared(claim.jobId());
+    }
+
     private UUID createJob() {
 
         UUID workspace = UUID.randomUUID();

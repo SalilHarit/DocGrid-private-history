@@ -1,7 +1,6 @@
 package com.codeforgelabs.docgrid;
 
-import com.codeforgelabs.docgrid.document.application.DocumentExtractionService.Extraction;
-import com.codeforgelabs.docgrid.processing.DocumentProcessor.Outcome;
+import com.codeforgelabs.docgrid.storage.LocalJobResultStorage.ResultContent;
 import com.codeforgelabs.docgrid.storage.LocalJobResultStorage;
 
 import java.io.IOException;
@@ -45,9 +44,9 @@ class LocalJobResultStorageTests {
                 root().toString(), json);
     }
 
-    private Extraction extraction(String text) {
-        return new Extraction(
-                documentId, Outcome.EXTRACTED, text);
+    private ResultContent extraction(String text) {
+        return new ResultContent(
+                documentId, "EXTRACTED", text);
     }
 
     @Test
@@ -310,9 +309,9 @@ class LocalJobResultStorageTests {
         var published = storage().publish(
                 UUID.randomUUID(),
                 UUID.randomUUID(),
-                new Extraction(
+                new ResultContent(
                         documentId,
-                        Outcome.OCR_REQUIRED,
+                        "OCR_REQUIRED",
                         ""));
 
         var result = json.readValue(

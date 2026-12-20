@@ -10,7 +10,7 @@
 "DG-009","M03","Processor and extraction","P0","DG-008","FR-005","T04","Done"
 "DG-010","M04","Durable jobs and idempotency","P1","DG-009","FR-006 FR-007","T05","Done"
 "DG-011","M04","Claims leases and cancellation","P1","DG-010","FR-008 FR-009","T06","Done"
-"DG-012","M05","Module verification","P1","DG-011","NFR-09","T14 and contention baseline","Not started"
+"DG-012","M05","Module verification","P1","DG-011","NFR-09","T14 and contention baseline","In review"
 "DG-013","M06","Separate worker and OCR","P1","DG-012","FR-010","T07","Not started"
 "DG-014","M07","Kafka outbox inbox","P1","DG-013","FR-011","T08","Not started"
 "DG-015","M08","Search and comparison","P1","DG-014","FR-012 FR-013","T09","Not started"
