@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
@@ -30,7 +31,9 @@ import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import com.codeforgelabs.docgrid.document.persistence.UploadAttemptRepository;
 import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
+import com.codeforgelabs.docgrid.storage.ObjectFileLock;
 import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
 import com.codeforgelabs.docgrid.storage.LocalUploadStorage.StagedUpload;
 
@@ -40,6 +43,11 @@ public class DocumentUploadService {
     private static final Logger log = LoggerFactory.getLogger(DocumentUploadService.class);
     private static final byte[] PDF_HEADER = "%PDF-".getBytes(StandardCharsets.US_ASCII);
 
+    private static final Duration UPLOAD_LEASE = Duration.ofMinutes(5);
+    private final UploadAttemptRepository attempts;
+    private final UploadRecoveryCoordinator recovery;
+    private final ObjectFileLock objectFileLock;
+    private final TransactionTemplate promotionTransaction;
     private final LocalUploadStorage storage;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -47,9 +55,19 @@ public class DocumentUploadService {
 
     public DocumentUploadService(
             LocalUploadStorage storage,
+            UploadAttemptRepository attempts,
+            UploadRecoveryCoordinator recovery,
+            ObjectFileLock objectFileLock,
             JdbcTemplate jdbc,
             PlatformTransactionManager transactionManager) {
         this.storage = storage;
+        this.attempts = attempts;
+        this.recovery = recovery;
+        this.objectFileLock = objectFileLock;
+        this.promotionTransaction = new TransactionTemplate(transactionManager);
+        promotionTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        promotionTransaction.setIsolationLevel(TransactionDefinition.ISOLATION_READ_COMMITTED);
+        promotionTransaction.setTimeout(30);
         this.jdbc = jdbc;
         this.transaction = new TransactionTemplate(transactionManager);
         transaction.setPropagationBehavior(
@@ -90,10 +108,53 @@ public class DocumentUploadService {
         try (StagedUpload staged = storage.stage(input, maxBytes)) {
             validatePdf(staged);
             UUID objectId = UUID.randomUUID();
-            String key = storage.promote(staged, objectId);
-            return writeMetadata(staged, objectId, key, title, owner);
+            UUID attemptId = UUID.randomUUID();
+            String expectedKey = objectId + "/original.pdf";
+            attempts.create(attemptId, objectId, expectedKey, UPLOAD_LEASE);
+            String key = promoteWithClaim(staged, attemptId, objectId, expectedKey);
+            return writeMetadata(staged, attemptId, objectId, key, title, owner);
+        } catch (UploadClaimLost failure) {
+            log.warn("Upload promotion claim lost: {}", failure.getMessage());
+            throw unavailable();
         } catch (IOException failure) {
             throw unavailable();
+        }
+    }
+
+    private String promoteWithClaim(
+            StagedUpload staged, UUID attemptId, UUID objectId, String expectedKey)
+            throws IOException {
+        try (var ignored = objectFileLock.acquire(objectId)) {
+            try {
+                return promotionTransaction.execute(status -> {
+                    if (!attempts.lockActiveStagingClaim(
+                            attemptId, objectId, expectedKey, 1)) {
+                        throw new UploadClaimLost("Promotion claim is no longer active");
+                    }
+
+                    String key;
+                    try {
+                        key = storage.promote(staged, objectId);
+                    } catch (IOException failure) {
+                        throw new PromotionIoFailure(failure);
+                    }
+
+                    if (!expectedKey.equals(key) || !attempts.markReady(attemptId, 1)) {
+                        throw new UploadClaimLost("Promotion could not transition to READY");
+                    }
+                    return key;
+                });
+            } catch (PromotionIoFailure failure) {
+                throw failure.ioFailure;
+            }
+        }
+    }
+    private boolean tryAbandon(UUID attemptId) {
+        try {
+            return attempts.abandon(attemptId, 1);
+        } catch (DataAccessException failure) {
+            log.warn("Unable to record abandonment for attempt {}", attemptId, failure);
+            return false;
         }
     }
 
@@ -124,7 +185,7 @@ public class DocumentUploadService {
         }
     }
 
-    private DocumentMetadata writeMetadata(StagedUpload staged, UUID objectId, String storageKey, String title,
+    private DocumentMetadata writeMetadata(StagedUpload staged, UUID attemptId, UUID objectId, String storageKey, String title,
             LocalDocumentOwner owner) {
         UUID documentId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
@@ -133,6 +194,9 @@ public class DocumentUploadService {
         try {
             return transaction.execute(status -> {
                 try {
+                    if (!attempts.publish(attemptId, objectId, storageKey, 1)) {
+                        throw new UploadClaimLost("Upload attempt is no longer publishable");
+                    }
                     acquireDuplicateClassificationLock(
                             owner.workspaceId(), staged.digest());
 
@@ -165,9 +229,18 @@ public class DocumentUploadService {
                     throw new MetadataWriteFailure(failure);
                 }
             });
+        } catch (UploadClaimLost failure) {
+            log.warn("Upload publication claim lost for object {}", objectId);
+            throw unavailable();
         } catch (MetadataWriteFailure | CannotCreateTransactionException failure) {
             // The transaction either rolled back successfully or could not begin.
-            storage.discardOriginal(objectId);
+            if (tryAbandon(attemptId)) {
+                if (!recovery.recover(attemptId, objectId, storageKey)) {
+                    log.warn("Immediate recovery did not complete for object {}", objectId);
+                }
+            } else {
+                log.warn("Upload abandonment not confirmed for object {}", objectId);
+            }
             throw unavailable();
         } catch (DataAccessException | TransactionException failure) {
             // A failed commit acknowledgement can leave a committed row. Preserve the file
@@ -188,6 +261,20 @@ public class DocumentUploadService {
 
     private static ResponseStatusException unavailable() {
         return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Upload could not complete");
+    }
+
+    private static final class PromotionIoFailure extends RuntimeException {
+        private final IOException ioFailure;
+
+        PromotionIoFailure(IOException cause) {
+            super(cause);
+            this.ioFailure = cause;
+        }
+    }
+    private static final class UploadClaimLost extends RuntimeException {
+        UploadClaimLost(String message) {
+            super(message);
+        }
     }
 
     private static final class MetadataWriteFailure extends RuntimeException {

@@ -107,3 +107,30 @@ curl.exe --fail --user user --output downloaded.pdf "$base/api/v1/documents/$id/
 ```
 
 To try owner isolation locally, set `DOCGRID_DEV_SECOND_USER` to a distinct username and `DOCGRID_DEV_SECOND_PASSWORD` to a separate password before starting the dev app. Both accounts use the same local workspace. Their lists and downloads are owner-scoped. Attempting to look up or download another owner's ID returns HTTP 404. See the [DG-008 review note](docs/dg008-document-access-review.md) for the scope and tests.
+
+## Optional development upload recovery
+
+The durable upload lifecycle is documented in
+[ADR-0003](docs/adr/0003-durable-upload-lifecycle.md)
+and the [M02 recovery review](docs/m02-upload-recovery-review.md).
+
+Scheduled recovery is disabled by default.
+
+With the existing development database and credentials
+configured, enable it explicitly from apps/backend:
+
+```powershell
+.\gradlew.bat bootRun --args='--spring.profiles.active=dev --docgrid.recovery.scheduling.enabled=true'
+```
+
+Use synthetic development data only.
+
+The default initial delay and fixed delay are 30 seconds.
+The recovery worker discovers at most 25 candidates per batch.
+
+This configuration permits guarded reclamation of unpublished
+upload artifacts. It does not authorize automatic deletion of
+published documents or referenced originals.
+
+See the [operations runbook](docs/09-operations.md#m02-development-upload-recovery)
+for inspection, incident handling and offline reconciliation.

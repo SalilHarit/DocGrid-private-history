@@ -93,6 +93,35 @@ public class LocalUploadStorage {
         delete(directory);
     }
 
+    /**
+     * Removes an unpublished original during fenced recovery.
+     * The caller must hold the object file lock and a validated DB row lock.
+     * Unlike discardOriginal, deletion failures propagate to the caller.
+     */
+    public void deleteOriginalForRecovery(UUID objectId) throws IOException {
+        Path directory = root.resolve(objectId.toString());
+        validateDirectories(directory);
+
+        Path original = directory.resolve(ORIGINAL_NAME);
+
+        if (Files.exists(original, LinkOption.NOFOLLOW_LINKS)) {
+            var attributes = Files.readAttributes(
+                    original, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+
+            if (!attributes.isRegularFile()) {
+                throw new IOException("Recovery target is not a regular file");
+            }
+        }
+
+        Files.deleteIfExists(original);
+
+        if (!Files.notExists(original, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException(
+                    "Recovery cannot confirm original file absence");
+        }
+
+        Files.deleteIfExists(directory);
+    }
     private void ensureRoot() throws IOException {
         if (root.getParent() == null) {
             throw new IOException("A dedicated upload storage directory is required");

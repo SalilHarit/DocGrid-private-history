@@ -101,3 +101,21 @@ From the root of a clean checkout of the PR head, with Docker Desktop running Li
 | A Gradle test fails | The verifier reports a build failure. When Gradle produces test reports, they are in `apps/backend/build/reports/tests/` and `apps/backend/build/test-results/test/`. |
 
 Record the commit, Windows/JDK/Docker versions, test counts, and report location in the PR. Local verification supplies the M01 build and migration evidence. It leaves the owner walkthrough and milestone approval to DG-006.
+
+## M02 durable upload recovery verification
+
+The DG-007 remediation extends FR-002/T03 with durable
+attempt records, fenced recovery, guarded filesystem cleanup,
+bounded retry and opt-in development scheduling.
+
+The 2026-12-20 working-tree regression passed 70 tests
+across 13 classes with no failures, errors or skips.
+
+See [M02 recovery review](m02-upload-recovery-review.md)
+for test inventory, commands, observed outcomes and limits.
+
+The result does not establish actual process-restart recovery,
+power-loss durability, cross-process locking or production
+readiness. Clean committed-head verification remains required.
+
+Normative M04 T05 and T06 remain unchanged.
