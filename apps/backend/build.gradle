@@ -39,3 +39,12 @@ tasks.named('test') {
 	useJUnitPlatform()
 	systemProperty "user.timezone", "UTC"
 }
+
+// Executable artifact for process-crash integration tests.
+def crashTestJar = tasks.named('bootJar').flatMap { it.archiveFile }
+
+tasks.named('test') {
+    dependsOn tasks.named('bootJar')
+    inputs.file(crashTestJar)
+    systemProperty 'docgrid.test.bootJar', crashTestJar.get().asFile.absolutePath
+}

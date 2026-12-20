@@ -142,9 +142,66 @@ These results were observed before the final commit.
 Record the exact committed head and clean verifier result
 in the PR.
 
+## Process-crash recovery verification
+
+Date: 2026-12-20
+
+Branch: test/DG-007-process-crash-recovery
+
+Base commit: 5b7f2a741037fc8cac16ccb0d689cb0dfc8ba5e5
+
+Scope: FR-002 / T03.
+
+ProcessCrashRecoveryTests launches an independent executable
+Spring Boot JVM against disposable PostgreSQL and temporary storage.
+A PostgreSQL advisory-lock barrier identifies the metadata publication
+window before the child JVM is forcibly terminated.
+
+| Assertion | Observed result |
+|---|---|
+| Metadata transaction rollback | No committed object, document or version rows |
+| Durable attempt state | READY |
+| Original file after termination | Exists and matches uploaded bytes |
+| Recovery after application restart | RECLAIMED |
+| Recovery fencing token | 2 |
+| Cleanup attempts | 1 |
+| Original after recovery | Absent |
+| Repeat upload | HTTP 201; duplicateDetected=false |
+| Final metadata | One object, document and version |
+
+### Execution evidence
+
+- Initial targeted test: passed in 32 seconds.
+- Clean full regression: 71 tests passed, zero failures, errors or skips.
+- Clean regression build duration: 84 seconds.
+- Five additional targeted executions: all passed.
+- Build durations: 40, 43, 39, 43 and 36 seconds.
+- Environment: Windows, Temurin JDK 21.0.10, Gradle 9.9.3,
+  Spring Boot 4.2.0, Docker 29.1.3 and Testcontainers 2.0.5.
+
+Reproduction from apps/backend:
+
+    .\gradlew.bat clean test
+
+    .\gradlew.bat test --tests "*ProcessCrashRecoveryTests" --rerun-tasks
+
+The Gradle test lifecycle builds the executable JAR automatically.
+
+### Limitations
+
+- Lease expiry was accelerated through a fixture database update.
+- The child JVM uses test-container superuser credentials.
+- Five repetitions establish preliminary repeatability only.
+- The advisory-lock waiter is observed in an isolated database.
+- Only the selected metadata-publication crash window was tested.
+- Host power loss and PostgreSQL process termination were not tested.
+- Cross-process filesystem lock contention remains unverified.
+- Results were obtained before committing this test change.
+- Hosted CI execution remains deferred due to quota exhaustion.
+
 ## Remaining verification
 
-- Actual process termination and restart recovery.
+- Additional process-termination windows and natural lease expiry.
 - Cross-process filesystem lock coordination.
 - Power-loss durability and filesystem synchronization.
 - End-to-end ambiguous database commit fault injection.
