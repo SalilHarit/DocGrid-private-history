@@ -119,8 +119,15 @@ after forced JVM termination during metadata publication.
 The clean working-tree regression passed 71 tests, and five
 additional targeted executions passed.
 
-Natural lease expiry, power-loss durability, cross-process
-filesystem locking and production readiness remain unverified.
+Subsequent isolated cross-process filesystem lock tests verified
+same-object exclusion, independent object locking, normal
+release and forced-termination release.
+The clean regression passed 73 tests and five additional
+targeted executions passed.
+
+Natural lease expiry, power-loss durability, integrated
+cross-process recovery contention and production readiness
+remain unverified.
 Clean committed-head verification remains required.
 
 Normative M04 T05 and T06 remain unchanged.

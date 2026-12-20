@@ -195,14 +195,62 @@ The Gradle test lifecycle builds the executable JAR automatically.
 - The advisory-lock waiter is observed in an isolated database.
 - Only the selected metadata-publication crash window was tested.
 - Host power loss and PostgreSQL process termination were not tested.
-- Cross-process filesystem lock contention remains unverified.
+- Cross-process filesystem locking was outside this crash experiment.
 - Results were obtained before committing this test change.
 - Hosted CI execution remains deferred due to quota exhaustion.
+
+## Cross-process filesystem lock verification
+
+Date: 2026-12-20
+
+Branch: test/DG-007-cross-process-file-lock
+
+Base commit: 337e4e3
+
+Scope: DG-007 / FR-002 / T03 / ADR-0003.
+
+CrossProcessObjectFileLockTests launches independent JVMs
+against a shared temporary local storage directory.
+FileChannel.tryLock establishes OS-level contention before
+the contender invokes ObjectFileLock.acquire.
+
+| Scenario | Observed result |
+|---|---|
+| Same-object contention | Exclusive ownership |
+| Different object IDs | Independent acquisition |
+| Normal lock release | Waiting JVM acquires lock |
+| Forced holder termination | Waiting JVM acquires lock |
+
+### Execution evidence
+
+- Initial targeted build: passed in 8 seconds.
+- Five additional targeted builds: all passed.
+- Build durations: 10, 10, 8, 9 and 9 seconds.
+- Full clean regression: 73 tests passed.
+- Failures: 0; errors: 0; skipped: 0.
+- Full regression build duration: 135 seconds.
+- Environment: Windows, Temurin JDK 21.0.10, Gradle 9.9.3.
+
+Reproduction from apps/backend:
+
+    .\gradlew.bat test --tests "*CrossProcessObjectFileLockTests" --rerun-tasks
+
+    .\gradlew.bat clean test
+
+### Limitations
+
+- Cooperative processes on the tested local filesystem only.
+- No network filesystem or multi-host guarantee.
+- No integrated upload/recovery contention experiment.
+- Bounded negative observation and explicit contention markers.
+- Lock registry growth and lock-file retention remain open.
+- Results precede committed-head verification.
+- Hosted CI remains deferred.
 
 ## Remaining verification
 
 - Additional process-termination windows and natural lease expiry.
-- Cross-process filesystem lock coordination.
+- Integrated upload/recovery contention across independent application JVMs.
 - Power-loss durability and filesystem synchronization.
 - End-to-end ambiguous database commit fault injection.
 - Staging-file reconciliation before attempt registration.
