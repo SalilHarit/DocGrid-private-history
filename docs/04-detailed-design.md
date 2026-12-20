@@ -81,3 +81,19 @@ States CREATED (internal), QUEUED, RUNNING, RETRY_WAIT, CANCEL_REQUESTED, SUCCEE
 
 ## First slice class exercise
 Implement SHA-256 streaming with InputStream and fixed buffer; explain O(n) time/O(1) auxiliary buffer memory. Define processor strategy only after first processor; compare concrete injection versus interface. Unit tests for hash and errors, integration tests for PostgreSQL and file consistency. No async job, Kafka or distributed worker in this slice. Native extraction endpoint synchronous for bounded fixture set only; production untrusted parsing requires process sandbox and enforced timeout.
+
+## M03 native extraction implementation
+
+DocumentExtractionController delegates to DocumentExtractionService.
+The service reuses owner-scoped document access, admits work through
+a bounded semaphore and copies the authorized original into a temporary
+file before invoking DocumentProcessor.
+
+PdfTextProcessor enforces page limits, UTF-8 output limits and
+cooperative elapsed-time checkpoints. Processing occurs outside
+database transactions.
+
+The local extraction path does not persist results. Hard timeout
+enforcement requires isolated execution before external exposure.
+
+See dg009-pdf-text-extraction-review.md.

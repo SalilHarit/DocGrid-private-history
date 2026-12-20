@@ -146,3 +146,13 @@ M01 and M02 accepted. M03 authorized.
 
 See [M02 milestone closure](docs/m02-owner-closure.md)
 for verification evidence and remaining limitations.
+
+## Native PDF text extraction
+
+The dev API supports POST /api/v1/documents/{id}/extract-text
+with authentication, CSRF protection and owner-scoped access.
+
+The response contains native text or an OCR_REQUIRED outcome.
+See [DG-009 implementation and verification](docs/dg009-pdf-text-extraction-review.md).
+
+M03 owner acceptance remains pending.

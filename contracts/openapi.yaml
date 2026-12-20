@@ -251,6 +251,12 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+        '403':
+          description: Invalid or missing CSRF token
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/Problem'
         '404':
           description: Not found or inaccessible
           content:
@@ -258,7 +264,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Problem'
         '503':
-          description: Dependency unavailable
+          description: Dependency unavailable or extraction capacity exhausted
           content:
             application/problem+json:
               schema:
