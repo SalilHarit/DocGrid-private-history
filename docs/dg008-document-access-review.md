@@ -15,3 +15,11 @@ The earlier local contract allows the saved duplicate flag to reflect a matching
 `DocumentUploadTests` signs in with two dev users, checks sorted pagination and owner-only counts, compares exact download bytes, and checks foreign and missing originals. Database fixtures check the highest version and a matching file confined to another workspace. The runtime uses the existing V2 table grants.
 
 For an independent review exercise, trace what happens when one user requests the other user's document after its original has been moved aside. Identify where the API chooses its response and whether it reaches storage.
+
+
+## Owner acceptance
+
+Approved 2026-12-20 against implementation baseline 3dc9fd2.
+
+FR-003 and FR-004 accepted. DG-008 is Done.
+See [M02 closure](m02-owner-closure.md) for the milestone decision.

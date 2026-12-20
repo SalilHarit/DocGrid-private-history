@@ -138,3 +138,11 @@ published documents or referenced originals.
 
 See the [operations runbook](docs/09-operations.md#m02-development-upload-recovery)
 for inspection, incident handling and offline reconciliation.
+
+
+## Engineering milestone status
+
+M01 and M02 accepted. M03 authorized.
+
+See [M02 milestone closure](docs/m02-owner-closure.md)
+for verification evidence and remaining limitations.
