@@ -97,3 +97,24 @@ The local extraction path does not persist results. Hard timeout
 enforcement requires isolated execution before external exposure.
 
 See dg009-pdf-text-extraction-review.md.
+
+
+## DG-010 durable job submission implementation
+
+Flyway V6 introduces processing_job and idempotency_record.
+Composite foreign keys enforce document version and owner scope.
+
+JobSubmissionService serializes identical scoped idempotency
+keys through transaction-scoped PostgreSQL advisory locks.
+The transaction uses READ COMMITTED isolation and a bounded
+lock wait. Job insertion and idempotency insertion commit
+atomically.
+
+Request hashes use canonical client request fields rather than
+raw JSON serialization. Processor version is pinned independently.
+
+Only QUEUED jobs are currently admitted. Claims, leases,
+attempt records, execution and terminal-state transitions
+remain DG-011 responsibilities.
+
+See dg010-durable-job-submission-review.md.

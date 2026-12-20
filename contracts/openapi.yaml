@@ -275,12 +275,152 @@ paths:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
+  /api/v1/jobs:
+    post:
+      operationId: submitJob
+      description: >
+        Submit a durable extraction job. Returns only after transaction
+        commit. Identical requests using the same scoped key return
+        the existing job. Execution is deferred to DG-011.
+      parameters:
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[!-~]{1,128}$'
+      - name: X-CSRF-TOKEN
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobSubmission'
+      responses:
+        '202':
+          description: Accepted durable job or identical replay
+          headers:
+            Location:
+              description: Job status URI
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobStatus'
+        '400':
+          description: Invalid submission or idempotency key
+        '401':
+          description: Authentication required
+        '403':
+          description: Missing or invalid CSRF token
+        '404':
+          description: Version not found or inaccessible
+        '409':
+          description: Idempotency key conflicts with previous request
+        '503':
+          description: Database or submission temporarily unavailable
+  /api/v1/jobs/{id}:
+    get:
+      operationId: getJobStatus
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      responses:
+        '200':
+          description: Owner-scoped committed job status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobStatus'
+        '400':
+          description: Invalid job identity
+        '401':
+          description: Authentication required
+        '404':
+          description: Job not found or inaccessible
+        '503':
+          description: Database unavailable
+
 components:
   securitySchemes:
     devBasic:
       type: http
       scheme: basic
   schemas:
+    JobSubmission:
+      type: object
+      required: [versionId, type]
+      properties:
+        versionId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [EXTRACT_TEXT]
+    JobStatus:
+      type: object
+      required:
+      - id
+      - versionId
+      - type
+      - processorVersion
+      - state
+      - attemptCount
+      - maxAttempts
+      - progressDone
+      - createdAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        versionId:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [EXTRACT_TEXT]
+        processorVersion:
+          type: string
+        state:
+          type: string
+          enum: [QUEUED]
+        attemptCount:
+          type: integer
+          minimum: 0
+        maxAttempts:
+          type: integer
+          minimum: 1
+        progressDone:
+          type: integer
+          format: int64
+          minimum: 0
+        progressTotal:
+          type: integer
+          format: int64
+          nullable: true
+          minimum: 0
+        errorCode:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
     Document:
       type: object
       properties:
