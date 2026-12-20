@@ -278,7 +278,45 @@ class PostgreSqlMigrationTests {
                 UPDATE docgrid.processing_job
                 SET state = 'SUCCEEDED' WHERE id = ?
                 """, job))
+                .hasMessageContaining("processing_job_result_consistency");
+
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE docgrid.processing_job
+                SET state = 'UNKNOWN'
+                WHERE id = ?
+                """, job))
                 .hasMessageContaining("processing_job_state_check");
+
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE docgrid.processing_job
+                SET state = 'RUNNING', attempt_count = 1
+                WHERE id = ?
+                """, job))
+                .hasMessageContaining("processing_job_lease_consistency");
+
+        assertThatThrownBy(() -> jdbc.update("""
+                UPDATE docgrid.processing_job
+                SET attempt_count = max_attempts + 1
+                WHERE id = ?
+                """, job))
+                .hasMessageContaining("processing_job_attempt_check");
+
+        var leaseToken = UUID.randomUUID();
+
+        assertThat(jdbc.update("""
+                UPDATE docgrid.processing_job
+                SET state = 'RUNNING',
+                    attempt_count = 1,
+                    lease_token = ?,
+                    lease_until = clock_timestamp() + interval '60 seconds'
+                WHERE id = ?
+                """, leaseToken, job)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT state
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, String.class, job)).isEqualTo("RUNNING");
 
         String insertKey = """
                 INSERT INTO docgrid.idempotency_record
@@ -305,6 +343,93 @@ class PostgreSqlMigrationTests {
         assertThatThrownBy(() -> jdbc.update(insertKey,
                 workspace, owner, "", new byte[32], job))
                 .hasMessageContaining("idempotency_record_key_check");
+    }
+
+    @Test
+    void validatesJobLifecycleMigration() {
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM docgrid.flyway_schema_history
+                WHERE version = '7' AND success
+                """, Long.class)).isEqualTo(1L);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM information_schema.tables
+                WHERE table_schema = 'docgrid'
+                  AND table_name = 'job_attempt'
+                """, Long.class)).isEqualTo(1L);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*)
+                FROM pg_indexes
+                WHERE schemaname = 'docgrid'
+                  AND indexname IN (
+                      'job_attempt_active_idx',
+                      'processing_job_expired_lease_idx'
+                  )
+                """, Long.class)).isEqualTo(2L);
+    }
+
+    @Test
+    void restrictsJobLifecycleColumnPrivileges() {
+        assertThat(jdbc.queryForObject("""
+                SELECT
+                    has_column_privilege(
+                        'docgrid_app',
+                        'docgrid.processing_job',
+                        'state', 'UPDATE'
+                    )
+                    AND has_column_privilege(
+                        'docgrid_app',
+                        'docgrid.processing_job',
+                        'lease_token', 'UPDATE'
+                    )
+                    AND NOT has_column_privilege(
+                        'docgrid_app',
+                        'docgrid.processing_job',
+                        'owner_id', 'UPDATE'
+                    )
+                    AND NOT has_column_privilege(
+                        'docgrid_app',
+                        'docgrid.processing_job',
+                        'version_id', 'UPDATE'
+                    )
+                    AND NOT has_column_privilege(
+                        'docgrid_app',
+                        'docgrid.processing_job',
+                        'max_attempts', 'UPDATE'
+                    )
+                """, Boolean.class)).isTrue();
+    }
+
+    @Test
+    void restrictsAttemptHistoryPrivileges() {
+        assertThat(jdbc.queryForObject("""
+                SELECT
+                    has_table_privilege(
+                        'docgrid_app',
+                        'docgrid.job_attempt', 'SELECT'
+                    )
+                    AND has_table_privilege(
+                        'docgrid_app',
+                        'docgrid.job_attempt', 'INSERT'
+                    )
+                    AND NOT has_table_privilege(
+                        'docgrid_app',
+                        'docgrid.job_attempt', 'DELETE'
+                    )
+                    AND has_column_privilege(
+                        'docgrid_app',
+                        'docgrid.job_attempt',
+                        'outcome', 'UPDATE'
+                    )
+                    AND NOT has_column_privilege(
+                        'docgrid_app',
+                        'docgrid.job_attempt',
+                        'worker_id', 'UPDATE'
+                    )
+                """, Boolean.class)).isTrue();
     }
 
     @TestConfiguration(proxyBeanMethods = false)

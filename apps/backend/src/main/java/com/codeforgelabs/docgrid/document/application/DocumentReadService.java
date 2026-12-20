@@ -2,6 +2,8 @@ package com.codeforgelabs.docgrid.document.application;
 
 import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
 import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 import java.io.IOException;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -73,7 +75,7 @@ public class DocumentReadService {
                 return new DocumentPage(items, page, size, total);
             });
         } catch (DataAccessException | TransactionException failure) {
-            throw unavailable();
+            throw databaseUnavailable(failure);
         }
     }
 
@@ -88,7 +90,77 @@ public class DocumentReadService {
             return new Download(storage.original(version.objectId(), version.storageKey(), size), size);
         } catch (IOException failure) {
             log.warn("Private original unavailable for object {}", version.objectId());
-            throw unavailable();
+            throw storageUnavailable(failure);
+        }
+    }
+
+    /**
+     * Resolves the exact immutable version recorded at job submission.
+     * All document identity and ownership dimensions must match.
+     */
+    public Download downloadVersion(
+            UUID documentId,
+            UUID versionId,
+            UUID workspaceId,
+            UUID ownerId) {
+
+        OwnedVersion version;
+
+        try {
+            version = jdbc.query("""
+                    SELECT d.id,
+                           d.title,
+                           d.created_at,
+                           v.id AS version_id,
+                           v.duplicate_detected_at_upload,
+                           o.id AS object_id,
+                           o.storage_key,
+                           o.sha256,
+                           o.size_bytes
+                    FROM docgrid.document d
+                    JOIN docgrid.document_version v
+                        ON v.document_id = d.id
+                    JOIN docgrid.stored_object o
+                        ON o.id = v.object_id
+                    WHERE d.id = ?
+                      AND v.id = ?
+                      AND d.workspace_id = ?
+                      AND d.owner_id = ?
+                    """,
+                    (row, index) -> new OwnedVersion(
+                            metadata(row),
+                            row.getObject("object_id", UUID.class),
+                            row.getString("storage_key")),
+                    documentId,
+                    versionId,
+                    workspaceId,
+                    ownerId)
+                    .stream()
+                    .findFirst()
+                    .orElseThrow(() -> new ProcessingFailure(
+                            Code.VERSION_NOT_FOUND,
+                            "Document version not found"));
+
+        } catch (DataAccessException failure) {
+            throw databaseUnavailable(failure);
+        }
+
+        long size = version.metadata().sizeBytes();
+
+        try {
+            return new Download(
+                    storage.original(
+                            version.objectId(),
+                            version.storageKey(),
+                            size),
+                    size);
+
+        } catch (IOException failure) {
+            log.warn(
+                    "Private original unavailable for object {}",
+                    version.objectId());
+
+            throw storageUnavailable(failure);
         }
     }
 
@@ -101,7 +173,7 @@ public class DocumentReadService {
                     owner.workspaceId(), owner.ownerId(), documentId).stream().findFirst()
                     .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Document not found"));
         } catch (DataAccessException failure) {
-            throw unavailable();
+            throw databaseUnavailable(failure);
         }
     }
 
@@ -111,8 +183,18 @@ public class DocumentReadService {
                 row.getObject("created_at", OffsetDateTime.class), row.getBoolean("duplicate_detected_at_upload"));
     }
 
-    private static ResponseStatusException unavailable() {
-        return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Document data is unavailable");
+    private static ProcessingFailure databaseUnavailable(RuntimeException cause) {
+        return new ProcessingFailure(
+                Code.DATABASE_UNAVAILABLE,
+                "Document data is unavailable",
+                cause);
+    }
+
+    private static ProcessingFailure storageUnavailable(IOException cause) {
+        return new ProcessingFailure(
+                Code.STORAGE_UNAVAILABLE,
+                "Document data is unavailable",
+                cause);
     }
 
     private record OwnedVersion(DocumentMetadata metadata, UUID objectId, String storageKey) {}

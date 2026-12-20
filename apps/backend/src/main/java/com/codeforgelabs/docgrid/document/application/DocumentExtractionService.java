@@ -7,15 +7,17 @@ import java.nio.file.Path;
 import java.nio.file.FileSystemException;
 import java.time.Duration;
 import java.util.UUID;
-import java.util.concurrent.Semaphore;
+import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
-import org.springframework.http.HttpStatus;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
+
 
 @Service
 @Profile("dev")
@@ -30,7 +32,7 @@ public class DocumentExtractionService {
     private final DocumentReadService documents;
     private final DocumentProcessor processor;
     private final DocumentProcessor.Limits limits;
-    private final Semaphore extractionSlots;
+    private final ExtractionCapacity capacity;
 
     public DocumentExtractionService(
             DocumentReadService documents,
@@ -41,13 +43,7 @@ public class DocumentExtractionService {
             int maxTextBytes,
             @Value("${docgrid.extraction.timeout-seconds:30}")
             long timeoutSeconds,
-            @Value("${docgrid.extraction.slots:2}")
-            int slots) {
-
-        if (slots < 1) {
-            throw new IllegalArgumentException(
-                    "Extraction slots must be positive");
-        }
+            ExtractionCapacity capacity) {
 
         this.documents = documents;
         this.processor = processor;
@@ -57,28 +53,106 @@ public class DocumentExtractionService {
                 maxTextBytes,
                 Duration.ofSeconds(timeoutSeconds));
 
-        this.extractionSlots = new Semaphore(slots);
+        this.capacity = java.util.Objects.requireNonNull(capacity);
     }
 
     public Extraction extract(String username, UUID documentId) {
 
-        // Resolve ownership and original availability first.
+        requireNoActiveTransaction();
+
         var original = documents.download(username, documentId);
+
+        validateInput(original);
+
+        try (var reservation = reserveOrReject()) {
+
+            return reservation.execute(
+                    capacity,
+                    () -> extractOriginal(documentId, original));
+        }
+    }
+
+    public Extraction extractVersion(
+            UUID documentId,
+            UUID versionId,
+            UUID workspaceId,
+            UUID ownerId) {
+
+        requireNoActiveTransaction();
+
+        var original = documents.downloadVersion(
+                documentId, versionId, workspaceId, ownerId);
+
+        validateInput(original);
+
+        try (var reservation = reserveOrReject()) {
+
+            return reservation.execute(
+                    capacity,
+                    () -> extractOriginal(documentId, original));
+        }
+    }
+
+    /**
+     * Consumes a reservation acquired before claiming a durable job.
+     * The caller remains responsible for closing an unused reservation.
+     */
+    public Extraction extractReservedVersion(
+            UUID documentId,
+            UUID versionId,
+            UUID workspaceId,
+            UUID ownerId,
+            ExtractionCapacity.Reservation reservation) {
+
+        return reservation.execute(capacity, () -> {
+
+            requireNoActiveTransaction();
+
+            var original = documents.downloadVersion(
+                    documentId, versionId, workspaceId, ownerId);
+
+            validateInput(original);
+
+            return extractOriginal(documentId, original);
+        });
+    }
+
+    private ExtractionCapacity.Reservation reserveOrReject() {
+
+        return capacity.tryReserve().orElseThrow(() ->
+                new ProcessingFailure(
+                        Code.CAPACITY_UNAVAILABLE,
+                        "Extraction capacity is temporarily unavailable"));
+    }
+
+    private static void requireNoActiveTransaction() {
+
+        if (TransactionSynchronizationManager
+                .isActualTransactionActive()) {
+
+            throw new IllegalStateException(
+                    "Extraction must execute outside a database transaction");
+        }
+    }
+
+    private static void validateInput(
+            DocumentReadService.Download original) {
 
         if (original.size() > MAX_INPUT_BYTES) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.UNPROCESSABLE_CONTENT,
+            throw new ProcessingFailure(
+                    Code.INPUT_LIMIT_EXCEEDED,
                     "Document exceeds extraction input limit");
         }
+    }
 
-        // Reject excess concurrent processing without queueing.
-        if (!extractionSlots.tryAcquire()) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Extraction capacity is temporarily unavailable");
-        }
+    private Extraction extractOriginal(
+            UUID documentId,
+            DocumentReadService.Download original) {
+
+
+        requireNoActiveTransaction();
 
         Path temporary = null;
 
@@ -88,7 +162,7 @@ public class DocumentExtractionService {
                 temporary = Files.createTempFile(
                         "docgrid-extraction-", ".pdf");
             } catch (IOException failure) {
-                throw unavailable();
+                throw unavailable(failure);
             }
 
             copyOriginal(original, temporary);
@@ -102,19 +176,28 @@ public class DocumentExtractionService {
 
         } catch (DocumentProcessor.PolicyExceeded failure) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.UNPROCESSABLE_CONTENT,
-                    failure.getMessage());
+            throw new ProcessingFailure(
+                    Code.PROCESSING_LIMIT_EXCEEDED,
+                    failure.getMessage(),
+                    failure);
+
+        } catch (DocumentProcessor.InvalidPdf failure) {
+
+            throw new ProcessingFailure(
+                    Code.INVALID_PDF,
+                    "Document could not be processed",
+                    failure);
 
         } catch (FileSystemException failure) {
 
-            throw unavailable();
+            throw unavailable(failure);
 
         } catch (IOException failure) {
 
-            throw new ResponseStatusException(
-                    HttpStatus.UNPROCESSABLE_CONTENT,
-                    "Document could not be processed");
+            throw new ProcessingFailure(
+                    Code.PROCESSING_IO_FAILURE,
+                    "Document could not be processed",
+                    failure);
 
         } finally {
 
@@ -128,9 +211,6 @@ public class DocumentExtractionService {
 
                 log.warn("Extraction temporary file cleanup failed");
 
-            } finally {
-
-                extractionSlots.release();
             }
         }
     }
@@ -164,15 +244,16 @@ public class DocumentExtractionService {
             }
 
         } catch (IOException failure) {
-            throw unavailable();
+            throw unavailable(failure);
         }
     }
 
-    private static ResponseStatusException unavailable() {
+    private static ProcessingFailure unavailable(IOException cause) {
 
-        return new ResponseStatusException(
-                HttpStatus.SERVICE_UNAVAILABLE,
-                "Document content is unavailable");
+        return new ProcessingFailure(
+                Code.STORAGE_UNAVAILABLE,
+                "Document content is unavailable",
+                cause);
     }
 
     public record Extraction(

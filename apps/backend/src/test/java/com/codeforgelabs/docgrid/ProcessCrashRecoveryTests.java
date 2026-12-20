@@ -557,7 +557,7 @@ class ProcessCrashRecoveryTests {
     }
     private Process launch(
             String jdbcUrl, String dbUser, String dbPassword,
-            Path storage, int port, String label, boolean recovery)
+            Path storage, int port, String label, boolean recovery, boolean... jobs)
             throws Exception {
 
         Path jar = Path.of(
@@ -584,7 +584,13 @@ class ProcessCrashRecoveryTests {
                 "--docgrid.storage.root=" + storage.toAbsolutePath(),
                 "--docgrid.recovery.scheduling.enabled=" + recovery,
                 "--docgrid.recovery.scheduling.initial-delay-ms=100",
-                "--docgrid.recovery.scheduling.fixed-delay-ms=100");
+                "--docgrid.recovery.scheduling.fixed-delay-ms=100",
+                "--docgrid.jobs.enabled="
+                        + (jobs.length > 0 && jobs[0]),
+                "--docgrid.jobs.workers=1",
+                "--docgrid.extraction.slots=1",
+                "--docgrid.jobs.dispatch-interval=100ms",
+                "--docgrid.jobs.recovery-interval=100ms");
 
         builder.environment().put(
                 "DOCGRID_DB_RUNTIME_PASSWORD", dbPassword);
@@ -780,6 +786,391 @@ class ProcessCrashRecoveryTests {
                 }
 
             } finally {
+                stop(first);
+                stop(restarted);
+            }
+        }
+    }
+
+    @Test
+    @Timeout(300)
+    void activeJobSurvivesCrashBeforeCompletionCommit()
+            throws Exception {
+
+        try (var postgres = PostgreSqlMigrationTests.newPostgres()) {
+
+            postgres.start();
+
+            String jdbcUrl = postgres.getJdbcUrl();
+            String dbUser = postgres.getUsername();
+            String dbPassword = postgres.getPassword();
+
+            Path storage = temp.resolve("active-job-objects");
+
+            Files.createDirectories(storage);
+
+            int port = freePort();
+
+            String auth = "Basic " + Base64.getEncoder()
+                    .encodeToString((USER + ":" + PASSWORD)
+                            .getBytes(StandardCharsets.UTF_8));
+
+            String key = UUID.randomUUID().toString();
+
+            Process first = null;
+            Process restarted = null;
+
+            try (var db = DriverManager.getConnection(
+                    jdbcUrl, dbUser, dbPassword)) {
+
+                first = launch(
+                        jdbcUrl, dbUser, dbPassword,
+                        storage, port,
+                        "active-job-first", false, true);
+
+                awaitHealthy(first, port);
+
+                assertThat(value(db,
+                        "SELECT current_database()"))
+                        .isEqualTo("docgrid_test");
+
+                // Test-only synchronization barrier.
+                // Installed exclusively in this disposable database.
+
+                try (var statement = db.createStatement()) {
+
+                    statement.execute("""
+                            CREATE FUNCTION docgrid.block_job_completion()
+                            RETURNS trigger
+                            LANGUAGE plpgsql
+                            AS $$
+                            BEGIN
+                                IF NEW.state = 'SUCCEEDED' THEN
+                                    PERFORM pg_advisory_xact_lock(
+                                        8100112026::bigint);
+                                END IF;
+                                RETURN NEW;
+                            END;
+                            $$
+                            """);
+
+                    statement.execute("""
+                            CREATE TRIGGER block_job_completion
+                            BEFORE UPDATE ON docgrid.processing_job
+                            FOR EACH ROW
+                            EXECUTE FUNCTION
+                                docgrid.block_job_completion()
+                            """);
+                }
+
+                String version;
+                String jobId;
+                String firstToken;
+
+                byte[] originalBytes = pdf();
+
+                try (var blocker = DriverManager.getConnection(
+                        jdbcUrl, dbUser, dbPassword)) {
+
+                    blocker.setAutoCommit(false);
+
+                    try (var statement = blocker.createStatement()) {
+
+                        statement.execute("""
+                                SELECT pg_advisory_xact_lock(
+                                    8100112026::bigint)
+                                """);
+                    }
+
+                    try (var http = client()) {
+
+                        var upload = http.send(
+                                uploadRequest(
+                                        http, port, originalBytes),
+                                HttpResponse.BodyHandlers.ofString());
+
+                        assertThat(upload.statusCode())
+                                .as(upload.body())
+                                .isEqualTo(201);
+
+                        version = JSON.readTree(upload.body())
+                                .path("versionId").asString();
+
+                        var accepted = submitDurableJob(
+                                http, port, auth, key, version);
+
+                        assertThat(accepted.statusCode())
+                                .as(accepted.body())
+                                .isEqualTo(202);
+
+                        jobId = UUID.fromString(
+                                JSON.readTree(accepted.body())
+                                        .path("id").asString())
+                                .toString();
+                    }
+
+                    String jobWhere =
+                            " WHERE id = '" + jobId + "'";
+
+                    // Wait for the real completion transaction
+                    // to block on the test advisory lock.
+
+                    await(Duration.ofSeconds(30), () ->
+                            number(db, """
+                                    SELECT count(*)
+                                    FROM pg_locks
+                                    WHERE locktype = 'advisory'
+                                      AND NOT granted
+                                      AND classid = 1
+                                      AND objid = 3805144730
+                                      AND objsubid = 1
+                                    """) == 1L);
+
+                    assertThat(value(db,
+                            "SELECT state FROM docgrid.processing_job"
+                                    + jobWhere))
+                            .isEqualTo("RUNNING");
+
+                    assertThat(number(db,
+                            "SELECT attempt_count "
+                            + "FROM docgrid.processing_job"
+                            + jobWhere))
+                            .isEqualTo(1L);
+
+                    firstToken = value(db,
+                            "SELECT lease_token "
+                            + "FROM docgrid.processing_job"
+                            + jobWhere);
+
+                    assertThat(firstToken).isNotBlank();
+
+                    assertThat(value(db,
+                            "SELECT result_key "
+                            + "FROM docgrid.processing_job"
+                            + jobWhere))
+                            .isNull();
+
+                    assertThat(value(db,
+                            "SELECT outcome FROM docgrid.job_attempt "
+                            + "WHERE id = '" + firstToken + "'"))
+                            .isEqualTo("RUNNING");
+
+                    Path abandonedResult = storage.resolve(
+                            "job-results/" + jobId + "/"
+                            + firstToken + "/result.json");
+
+                    assertThat(abandonedResult)
+                            .isRegularFile();
+
+                    System.out.println(
+                            "CRASH_BOUNDARY job=" + jobId
+                            + " token=" + firstToken
+                            + " state=RUNNING"
+                            + " resultPublished=true"
+                            + " completionCommitted=false");
+
+                    assertThat(first.isAlive()).isTrue();
+
+                    long firstPid = first.pid();
+
+                    stop(first);
+
+                    assertThat(first.isAlive()).isFalse();
+
+                    // Confirm the blocked database transaction
+                    // has disappeared before releasing the lock.
+
+                    await(Duration.ofSeconds(15), () ->
+                            number(db, """
+                                    SELECT count(*)
+                                    FROM pg_locks
+                                    WHERE locktype = 'advisory'
+                                      AND NOT granted
+                                      AND classid = 1
+                                      AND objid = 3805144730
+                                      AND objsubid = 1
+                                    """) == 0L);
+
+                    assertThat(value(db,
+                            "SELECT state FROM docgrid.processing_job"
+                                    + jobWhere))
+                            .isEqualTo("RUNNING");
+
+                    assertThat(value(db,
+                            "SELECT result_key "
+                            + "FROM docgrid.processing_job"
+                            + jobWhere))
+                            .isNull();
+
+                    blocker.rollback();
+
+                    System.out.println(
+                            "JVM_TERMINATED pid=" + firstPid
+                            + " durableJob=" + jobId
+                            + " completionRolledBack=true");
+                }
+
+                // Remove the test barrier before restarting.
+                // No job state or lease timestamp is modified.
+
+                try (var statement = db.createStatement()) {
+
+                    statement.execute("""
+                            DROP TRIGGER block_job_completion
+                            ON docgrid.processing_job
+                            """);
+
+                    statement.execute("""
+                            DROP FUNCTION
+                                docgrid.block_job_completion()
+                            """);
+                }
+
+                String jobWhere =
+                        " WHERE id = '" + jobId + "'";
+
+                String originalKey = value(db, """
+                        SELECT o.storage_key
+                        FROM docgrid.document_version v
+                        JOIN docgrid.stored_object o
+                          ON o.id = v.object_id
+                        WHERE v.id = '%s'
+                        """.formatted(version));
+
+                Path original = storage.resolve(originalKey);
+
+                assertThat(Files.readAllBytes(original))
+                        .isEqualTo(originalBytes);
+
+                long recoveryStart = System.nanoTime();
+
+                restarted = launch(
+                        jdbcUrl, dbUser, dbPassword,
+                        storage, port,
+                        "active-job-restarted", false, true);
+
+                awaitHealthy(restarted, port);
+
+                // Natural lease expiration.
+                // The original lease is never artificially shortened.
+
+                await(Duration.ofSeconds(100), () ->
+                        "SUCCEEDED".equals(value(db,
+                                "SELECT state "
+                                + "FROM docgrid.processing_job"
+                                + jobWhere)));
+
+                long recoveryMillis =
+                        TimeUnit.NANOSECONDS.toMillis(
+                                System.nanoTime() - recoveryStart);
+
+                assertThat(number(db,
+                        "SELECT attempt_count "
+                        + "FROM docgrid.processing_job"
+                        + jobWhere))
+                        .isEqualTo(2L);
+
+                assertThat(value(db,
+                        "SELECT outcome FROM docgrid.job_attempt "
+                        + "WHERE id = '" + firstToken + "'"))
+                        .isEqualTo("EXPIRED");
+
+                String replacementToken = value(db,
+                        "SELECT id FROM docgrid.job_attempt "
+                        + "WHERE job_id = '" + jobId + "' "
+                        + "AND attempt_no = 2 "
+                        + "AND outcome = 'SUCCEEDED'");
+
+                assertThat(replacementToken)
+                        .isNotEqualTo(firstToken);
+
+                String resultKey = value(db,
+                        "SELECT result_key "
+                        + "FROM docgrid.processing_job"
+                        + jobWhere);
+
+                assertThat(resultKey).isEqualTo(
+                        "job-results/" + jobId + "/"
+                        + replacementToken + "/result.json");
+
+                Path result = storage.resolve(resultKey);
+
+                assertThat(result).isRegularFile();
+
+                var envelope = JSON.readTree(
+                        Files.readString(result));
+
+                assertThat(envelope.path("jobId").asString())
+                        .isEqualTo(jobId);
+
+                assertThat(envelope.path("leaseToken").asString())
+                        .isEqualTo(replacementToken);
+
+                // Existing pdf() fixture contains a blank page.
+
+                assertThat(envelope.path("outcome").asString())
+                        .isEqualTo("OCR_REQUIRED");
+
+                assertThat(value(db,
+                        "SELECT lease_token "
+                        + "FROM docgrid.processing_job"
+                        + jobWhere))
+                        .isNull();
+
+                assertThat(value(db,
+                        "SELECT lease_until "
+                        + "FROM docgrid.processing_job"
+                        + jobWhere))
+                        .isNull();
+
+                assertThat(Files.readAllBytes(original))
+                        .isEqualTo(originalBytes);
+
+                try (var http = client()) {
+
+                    var replay = submitDurableJob(
+                            http, port, auth, key, version);
+
+                    assertThat(replay.statusCode())
+                            .isEqualTo(202);
+
+                    assertThat(JSON.readTree(replay.body())
+                            .path("id").asString())
+                            .isEqualTo(jobId);
+                }
+
+                assertThat(number(db,
+                        "SELECT count(*) "
+                        + "FROM docgrid.processing_job"))
+                        .isEqualTo(1L);
+
+                assertThat(number(db,
+                        "SELECT count(*) "
+                        + "FROM docgrid.idempotency_record"))
+                        .isEqualTo(1L);
+
+                assertThat(number(db,
+                        "SELECT count(*) "
+                        + "FROM docgrid.job_attempt"))
+                        .isEqualTo(2L);
+
+                System.out.println(
+                        "JVM_CRASH_RECOVERY job=" + jobId
+                        + " firstAttempt=EXPIRED"
+                        + " secondAttempt=SUCCEEDED"
+                        + " attempts=2"
+                        + " recoveryMillis=" + recoveryMillis
+                        + " originalPreserved=true"
+                        + " replaySameJob=true");
+
+                System.out.println(
+                        "CRASH_RESULT_AUTHORITY oldToken="
+                        + firstToken
+                        + " newToken=" + replacementToken
+                        + " authoritativeResult=" + resultKey);
+
+            } finally {
+
                 stop(first);
                 stop(restarted);
             }

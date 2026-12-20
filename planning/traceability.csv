@@ -1,29 +1,29 @@
-requirement,tests,tickets,status,evidence
-FR-001,T01,DG-007,Verified,DocumentUploadTests verifies authenticated PDF upload and invalid file responses
-FR-002,T01 T03,DG-007,Verified,Existing upload integrity and staging allocation tests | V2-V5 migration tests | M02 durable recovery remediation verified within local development scope | 70-test regression recorded in docs/m02-upload-recovery-review.md | Selected JVM crash-restart window verified | 71-test regression and five targeted repetitions passed | Isolated cross-JVM file locking verified | 73-test regression and five lock-test repetitions passed | Synthetic ambiguous commit and rollback verified | 75-test regression passed | Registered staging recovery and expired-claim fencing verified | 79-test regression passed | Actual transport failure and production durability pending | UploadMemoryScalingTests verified controlled end-to-end heap scaling across 1-49 MiB PDFs | 80-test regression passed
-FR-003,T02,DG-008,Verified,DocumentUploadTests covers owner-scoped lists counts details and exact original download
-FR-004,T02,DG-008,Verified,DocumentUploadTests covers saved duplicate status across owners and workspace isolation
-FR-005,T04,DG-009,Verified,Native and image-only fixtures | Parser and policy limits | Authenticated extraction API | Controlled timing baseline | 97-test regression passed | Dev scope only
-FR-006,T05,DG-010,Verified,Atomic job admission | Concurrent identical submissions | Payload conflict | Rollback | JVM restart and replay | 104-test regression
-FR-007,T05,DG-010,Partially verified,Owner-scoped committed QUEUED status | Attempt and progress fields | Execution progress and terminal failure remain pending DG-011
-FR-008,T06,DG-011,Not tested,
-FR-009,T06,DG-011,Not tested,
-FR-010,T07,DG-013,Not tested,
-FR-011,T08,DG-014,Not tested,
-FR-012,T09,DG-015,Not tested,
-FR-013,T09,DG-015,Not tested,
-FR-014,T09,DG-016,Not tested,
-FR-015,T10,DG-017,Not tested,
-FR-016,T11,DG-018,Not tested,
-FR-017,T11,DG-019,Not tested,
-FR-018,Deferred,Deferred,Deferred,
-NFR-01,T01 T04 T10,DG-007 DG-009 DG-017,Partially verified,Upload size policy | Extraction page and UTF-8 output limits | Cooperative deadline checks | Hard process timeout and broader resource verification pending
-NFR-02,T05 T06 T07 T08,DG-010 DG-011 DG-013 DG-014,Partially verified,Durable submission and same-key replay verified | Execution recovery and conflicting result prevention pending
-NFR-03,T12,DG-020,Not tested,
-NFR-04,T12,DG-020,Not tested,
-NFR-05,T14,DG-001 DG-002 DG-003 DG-004 DG-005 DG-006,Verified,DG-001 CONTRIBUTING.md | DG-002 ADR-0002 | DG-003 Gradle clean build | DG-004 PostgreSQL and Flyway smoke test | DG-005 local verification and PostgreSqlMigrationTests | DG-006 M01 technical evidence and owner approval in docs/m01-owner-walkthrough.md
-NFR-06,T10,DG-017,Partially verified,DG-004 follow-up verified local PostgreSQL role boundaries on fresh and existing V1 volumes
-NFR-07,T13,DG-020,Not tested,
-NFR-08,T11,DG-018,Not tested,
-NFR-09,T14,DG-012,Not tested,
-NFR-10,T12,DG-020,Not tested,
+"requirement","tests","tickets","status","evidence"
+"FR-001","T01","DG-007","Verified","DocumentUploadTests verifies authenticated PDF upload and invalid file responses"
+"FR-002","T01 T03","DG-007","Verified","Existing upload integrity and staging allocation tests | V2-V5 migration tests | M02 durable recovery remediation verified within local development scope | 70-test regression recorded in docs/m02-upload-recovery-review.md | Selected JVM crash-restart window verified | 71-test regression and five targeted repetitions passed | Isolated cross-JVM file locking verified | 73-test regression and five lock-test repetitions passed | Synthetic ambiguous commit and rollback verified | 75-test regression passed | Registered staging recovery and expired-claim fencing verified | 79-test regression passed | Actual transport failure and production durability pending | UploadMemoryScalingTests verified controlled end-to-end heap scaling across 1-49 MiB PDFs | 80-test regression passed"
+"FR-003","T02","DG-008","Verified","DocumentUploadTests covers owner-scoped lists counts details and exact original download"
+"FR-004","T02","DG-008","Verified","DocumentUploadTests covers saved duplicate status across owners and workspace isolation"
+"FR-005","T04","DG-009","Verified","Native and image-only fixtures | Parser and policy limits | Authenticated extraction API | Controlled timing baseline | 97-test regression passed | Dev scope only"
+"FR-006","T05","DG-010","Verified","Atomic job admission | Concurrent identical submissions | Payload conflict | Rollback | JVM restart and replay | 104-test regression"
+"FR-007","T05","DG-010","Partially verified","Owner-scoped lifecycle status | Attempt count and classified failure | Terminal result fencing | Incremental committed-unit progress remains unverified"
+"FR-008","T06","DG-011","Verified","Development scope | Queued cancellation prevents claims | Cooperative running cancellation | Atomic cancellation and completion transitions | Stale completion rejected | Owner authorization and CSRF checks | 257-test regression"
+"FR-009","T06","DG-011","Verified","Development scope | Concurrent exclusive claims | Lease-token fencing | Bounded worker and extraction admission | Retry classification and exhaustion | Expired lease recovery | Actual JVM termination | 257-test regression"
+"FR-010","T07","DG-013","Not tested",""
+"FR-011","T08","DG-014","Not tested",""
+"FR-012","T09","DG-015","Not tested",""
+"FR-013","T09","DG-015","Not tested",""
+"FR-014","T09","DG-016","Not tested",""
+"FR-015","T10","DG-017","Not tested",""
+"FR-016","T11","DG-018","Not tested",""
+"FR-017","T11","DG-019","Not tested",""
+"FR-018","Deferred","Deferred","Deferred",""
+"NFR-01","T01 T04 T10","DG-007 DG-009 DG-017","Partially verified","Upload size policy | Extraction page and UTF-8 output limits | Cooperative deadline checks | Hard process timeout and broader resource verification pending"
+"NFR-02","T05 T06 T07 T08","DG-010 DG-011 DG-013 DG-014","Partially verified","Durable admission | Same-key replay | Transactional fencing | Lease recovery | Single authoritative result reference | Actual JVM crash recovery | Independent worker and broker failure verification pending"
+"NFR-03","T12","DG-020","Not tested",""
+"NFR-04","T12","DG-020","Not tested",""
+"NFR-05","T14","DG-001 DG-002 DG-003 DG-004 DG-005 DG-006","Verified","DG-001 CONTRIBUTING.md | DG-002 ADR-0002 | DG-003 Gradle clean build | DG-004 PostgreSQL and Flyway smoke test | DG-005 local verification and PostgreSqlMigrationTests | DG-006 M01 technical evidence and owner approval in docs/m01-owner-walkthrough.md"
+"NFR-06","T10","DG-017","Partially verified","DG-004 follow-up verified local PostgreSQL role boundaries on fresh and existing V1 volumes"
+"NFR-07","T13","DG-020","Not tested",""
+"NFR-08","T11","DG-018","Not tested",""
+"NFR-09","T14","DG-012","Not tested",""
+"NFR-10","T12","DG-020","Not tested",""
