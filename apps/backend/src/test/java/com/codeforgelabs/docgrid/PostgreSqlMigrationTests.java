@@ -432,6 +432,30 @@ class PostgreSqlMigrationTests {
                 """, Boolean.class)).isTrue();
     }
 
+    @Test
+    void verifiesCompletionOutboxSchemaAndRuntimePrivileges() {
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM docgrid.flyway_schema_history
+                WHERE version = '10' AND success
+                """, Long.class)).isEqualTo(1L);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT has_table_privilege('docgrid_app', 'docgrid.outbox_event', 'SELECT')
+                    AND has_column_privilege('docgrid_app', 'docgrid.outbox_event', 'event_id', 'INSERT')
+                    AND NOT has_column_privilege('docgrid_app', 'docgrid.outbox_event', 'created_at', 'INSERT')
+                    AND NOT has_column_privilege('docgrid_app', 'docgrid.outbox_event', 'published_at', 'INSERT')
+                    AND NOT has_any_column_privilege('docgrid_app', 'docgrid.outbox_event', 'UPDATE')
+                    AND NOT has_table_privilege('docgrid_app', 'docgrid.outbox_event', 'DELETE')
+                    AND NOT has_table_privilege('docgrid_app', 'docgrid.outbox_event', 'TRUNCATE')
+                """, Boolean.class)).isTrue();
+
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM pg_indexes WHERE schemaname = 'docgrid'
+                  AND indexname = 'outbox_event_pending_idx'
+                """, Long.class)).isEqualTo(1L);
+    }
+
+
     @TestConfiguration(proxyBeanMethods = false)
     static class ContainerConfiguration {
 

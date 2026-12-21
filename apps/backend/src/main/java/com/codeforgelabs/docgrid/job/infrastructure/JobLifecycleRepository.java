@@ -217,6 +217,27 @@ public class JobLifecycleRepository implements JobCoordinationPort {
 
             closeAttempt(job.get(), "SUCCEEDED");
 
+            // The authoritative result and its event commit or roll back together.
+            int events = jdbc.update("""
+                    INSERT INTO docgrid.outbox_event
+                        (event_id, aggregate_id, aggregate_version, type,
+                         schema_version, producer, correlation_id, payload)
+                    SELECT ?, id, 1, 'JobCompleted', 1, 'docgrid-job', id,
+                        jsonb_build_object(
+                            'jobId', id,
+                            'documentId', document_id,
+                            'versionId', version_id,
+                            'workspaceId', workspace_id,
+                            'processorVersion', processor_version,
+                            'resultSha256', encode(result_sha256, 'hex'),
+                            'resultSizeBytes', result_size_bytes)
+                    FROM docgrid.processing_job
+                    WHERE id = ? AND state = 'SUCCEEDED'
+                    """, UUID.randomUUID(), jobId);
+            if (events != 1) {
+                throw new IllegalStateException("Job completion event not recorded");
+            }
+
             return true;
         }));
     }
