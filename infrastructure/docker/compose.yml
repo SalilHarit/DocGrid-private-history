@@ -35,6 +35,7 @@ services:
       DOCGRID_DB_MIGRATION_PASSWORD: ${DOCGRID_DB_MIGRATION_PASSWORD:-}
       DOCGRID_DB_RUNTIME_PASSWORD: ${DOCGRID_DB_RUNTIME_PASSWORD:-}
       DOCGRID_DB_RELAY_PASSWORD: ${DOCGRID_DB_RELAY_PASSWORD:-}
+      DOCGRID_DB_INDEXER_PASSWORD: ${DOCGRID_DB_INDEXER_PASSWORD:-}
     command: ["psql", "-X", "-w", "--set=ON_ERROR_STOP=1", "--file=/bootstrap-roles.sql"]
     volumes:
       - ./bootstrap-roles.sql:/bootstrap-roles.sql:ro
