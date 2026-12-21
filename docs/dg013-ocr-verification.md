@@ -40,3 +40,9 @@ NFR-01 and NFR-02 retain their previous overall statuses.
 Credential exposure review/rotation and post-rotation verification remain open.
 Owner acceptance, remote integration and hosted CI are not claimed.
 M06 functional verification passed; formal milestone closure is pending.
+
+## Owner acceptance - 22 December 2026 IST
+
+M06 accepted for local development scope.
+Credential rotation explicitly deferred by the owner.
+Production security readiness and hosted CI are not verified.
