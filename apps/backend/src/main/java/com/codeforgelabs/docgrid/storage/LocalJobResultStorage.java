@@ -34,8 +34,8 @@ public class LocalJobResultStorage implements JobResultStorage {
 
     private static final String RESULT_NAME = "result.json";
 
-    private static final int MAX_RESULT_BYTES =
-            8 * 1024 * 1024;
+    private static final long MAX_RESULT_BYTES =
+            PublishedResult.MAX_SIZE_BYTES;
 
     private final Path root;
     private final JsonMapper json;
@@ -155,10 +155,7 @@ public class LocalJobResultStorage implements JobResultStorage {
     public static String keyFor(
             UUID jobId, UUID leaseToken) {
 
-        return NAMESPACE
-                + "/" + Objects.requireNonNull(jobId)
-                + "/" + Objects.requireNonNull(leaseToken)
-                + "/" + RESULT_NAME;
+        return PublishedResult.keyFor(jobId, leaseToken);
     }
 
     private void ensureDirectory(Path directory)

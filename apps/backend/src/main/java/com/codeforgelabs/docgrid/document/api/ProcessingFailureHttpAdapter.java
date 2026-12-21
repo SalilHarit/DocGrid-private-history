@@ -45,7 +45,8 @@ public class ProcessingFailureHttpAdapter {
                  CAPACITY_UNAVAILABLE ->
                     HttpStatus.SERVICE_UNAVAILABLE;
 
-            case INTERNAL_ERROR ->
+            case CONTENT_INTEGRITY_FAILURE,
+                 INTERNAL_ERROR ->
                     HttpStatus.INTERNAL_SERVER_ERROR;
         };
     }

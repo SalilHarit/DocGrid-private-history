@@ -494,7 +494,7 @@ class DocumentExtractionServiceTests {
         byte[] bytes = {1, 2, 3};
 
         return new DocumentReadService.Download(
-                () -> new ByteArrayInputStream(bytes), bytes.length);
+                () -> new ByteArrayInputStream(bytes), bytes.length, "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81");
     }
 
     private static DocumentProcessor.Result result() {

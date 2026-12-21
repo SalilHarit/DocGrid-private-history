@@ -2,8 +2,10 @@ package com.codeforgelabs.docgrid.job.infrastructure;
 
 import com.codeforgelabs.docgrid.job.application.JobClaim;
 import com.codeforgelabs.docgrid.job.application.JobCoordinationPort;
+import com.codeforgelabs.docgrid.storage.PublishedResult;
 
 import java.time.OffsetDateTime;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -154,12 +156,13 @@ public class JobLifecycleRepository implements JobCoordinationPort {
                 }));
     }
 
+    @Override
     public boolean complete(
-            UUID jobId, UUID token, String resultKey) {
+            UUID jobId, UUID token, PublishedResult result) {
 
-        if (resultKey == null || resultKey.isBlank()) {
+        if (result == null) {
             throw new IllegalArgumentException(
-                    "Result key is required");
+                    "Published result is required");
         }
 
         return Boolean.TRUE.equals(transactions.execute(status -> {
@@ -173,10 +176,17 @@ public class JobLifecycleRepository implements JobCoordinationPort {
                 return false;
             }
 
+            if (!PublishedResult.keyFor(jobId, token).equals(result.key())) {
+                throw new IllegalArgumentException(
+                        "Published result does not belong to this attempt");
+            }
+
             int updated = jdbc.update("""
                     UPDATE docgrid.processing_job
                     SET state = 'SUCCEEDED',
                         result_key = ?,
+                        result_sha256 = ?,
+                        result_size_bytes = ?,
                         error_code = NULL,
                         lease_token = NULL,
                         lease_until = NULL,
@@ -185,7 +195,9 @@ public class JobLifecycleRepository implements JobCoordinationPort {
                       AND state = 'RUNNING'
                       AND lease_token = ?
                       AND lease_until > clock_timestamp()
-                    """, resultKey, jobId, token);
+                    """, result.key(),
+                    HexFormat.of().parseHex(result.sha256()),
+                    result.sizeBytes(), jobId, token);
 
             if (updated == 0) {
                 return false;

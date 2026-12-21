@@ -28,6 +28,9 @@ public final class ProcessingFailure extends RuntimeException {
         PROCESSING_IO_FAILURE(
                 Disposition.RETRYABLE),
 
+        CONTENT_INTEGRITY_FAILURE(
+                Disposition.PERMANENT),
+
         STORAGE_UNAVAILABLE(
                 Disposition.RETRYABLE),
 

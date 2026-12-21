@@ -1,6 +1,8 @@
 package com.codeforgelabs.docgrid.job.application;
 
 
+import com.codeforgelabs.docgrid.storage.PublishedResult;
+
 import java.util.Optional;
 import java.util.UUID;
 
@@ -14,7 +16,11 @@ public interface JobCoordinationPort {
 
     boolean heartbeat(UUID jobId, UUID token);
 
-    boolean complete(UUID jobId, UUID token, String resultKey);
+    /**
+     * Commits the attempt-specific result descriptor under a live lease.
+     * A stale or lost lease returns false without changing job state.
+     */
+    boolean complete(UUID jobId, UUID token, PublishedResult result);
 
     boolean fail(UUID jobId, UUID token, String errorCode, boolean retryable);
 

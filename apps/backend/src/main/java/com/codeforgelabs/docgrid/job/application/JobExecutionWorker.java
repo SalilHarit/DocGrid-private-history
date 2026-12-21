@@ -148,6 +148,12 @@ public class JobExecutionWorker {
                             result.outcome().name(),
                             result.text()));
 
+            if (published == null || !PublishedResult.keyFor(
+                    claim.jobId(), claim.leaseToken()).equals(published.key())) {
+                throw new IllegalArgumentException(
+                        "Published result does not belong to this attempt");
+            }
+
         } catch (IOException failure) {
 
             log.warn(
@@ -177,7 +183,7 @@ public class JobExecutionWorker {
             if (repository.complete(
                     claim.jobId(),
                     claim.leaseToken(),
-                    published.key())) {
+                    published)) {
 
                 return ExecutionOutcome.SUCCEEDED;
             }

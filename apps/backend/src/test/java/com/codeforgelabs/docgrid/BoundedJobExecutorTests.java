@@ -641,7 +641,7 @@ class BoundedJobExecutorTests {
 
             // Claim remains recoverable through lease expiry.
             verify(repository, never())
-                    .complete(any(), any(), anyString());
+                    .complete(any(), any(), any());
 
             verify(repository, never())
                     .fail(any(), any(), anyString(), anyBoolean());

@@ -106,7 +106,7 @@ class OriginalContentTests {
                                     closed.incrementAndGet();
                                 }
                             };
-                        }, 3));
+                        }, 3, "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"));
 
         var capacity = new ExtractionCapacity(1);
 
@@ -157,7 +157,7 @@ class OriginalContentTests {
                             public void close() {
                                 closed.incrementAndGet();
                             }
-                        }, 3));
+                        }, 3, "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"));
 
         var capacity = new ExtractionCapacity(1);
 
@@ -179,6 +179,127 @@ class OriginalContentTests {
 
         assertThat(closed.get()).isEqualTo(1);
         assertThat(capacity.availablePermits()).isEqualTo(1);
+    }
+
+    @Test
+    void sameSizeCorruptionMustNotReachProcessor()
+            throws Exception {
+
+        UUID id = UUID.randomUUID();
+
+        byte[] original = new byte[3 * 64 * 1024 + 17];
+        new java.util.Random(42L).nextBytes(original);
+
+        byte[] replacement = original.clone();
+        replacement[replacement.length - 1] ^= 1;
+
+        Path path = createOriginal(id, original);
+
+        var storage = new LocalUploadStorage(root.toString());
+
+        var content = storage.original(
+                id, key(id), original.length);
+
+        Files.write(path, replacement);
+
+        var documents = mock(DocumentReadService.class);
+
+        when(documents.download("owner", id))
+                .thenReturn(new DocumentReadService.Download(
+                        content, original.length, java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(original))));
+
+        var calls = new AtomicInteger();
+        var capacity = new ExtractionCapacity(1);
+
+        var service = new DocumentExtractionService(
+                documents,
+                (file, limits) -> {
+
+                    calls.incrementAndGet();
+
+                    assertThat(Files.readAllBytes(file))
+                            .isEqualTo(replacement);
+
+                    return new DocumentProcessor.Result(
+                            DocumentProcessor.Outcome.EXTRACTED,
+                            "corrupted fixture");
+                },
+                100, 1024, 30, capacity);
+
+        Throwable failure =
+                org.assertj.core.api.Assertions.catchThrowable(
+                        () -> service.extract("owner", id));
+
+        assertThat(capacity.availablePermits())
+                .isEqualTo(1);
+
+        assertThat(calls.get())
+                .as("Corrupted content must not reach processor")
+                .isZero();
+
+        assertThat(failure)
+                .isInstanceOfSatisfying(
+                        ProcessingFailure.class,
+                        integrityFailure -> {
+                            assertThat(integrityFailure.code())
+                                    .isEqualTo(ProcessingFailure.Code.CONTENT_INTEGRITY_FAILURE);
+                            assertThat(integrityFailure.disposition())
+                                    .isEqualTo(ProcessingFailure.Disposition.PERMANENT);
+                            assertThat(integrityFailure.retryable())
+                                    .isFalse();
+                            assertThat(com.codeforgelabs.docgrid.document.api.ProcessingFailureHttpAdapter
+                                    .statusFor(integrityFailure.code()).value())
+                                    .isEqualTo(500);
+                        });
+    }
+
+    @Test
+    void corruptionRemovesExtractionTemporaryFile() throws Exception {
+        UUID id = UUID.randomUUID();
+        var documents = mock(DocumentReadService.class);
+        var capacity = new ExtractionCapacity(1);
+        // Resolve the same default temporary directory used by Files.createTempFile.
+        Path probe = Files.createTempFile("docgrid-cleanup-probe-", ".tmp");
+        Path directory = probe.getParent();
+        Files.delete(probe);
+        var before = extractionFiles(directory);
+        var created = new java.util.HashSet<Path>();
+        var closed = new AtomicInteger();
+        when(documents.download("owner", id)).thenReturn(
+                new DocumentReadService.Download(() -> {
+                    created.addAll(extractionFiles(directory));
+                    created.removeAll(before);
+                    assertThat(created).hasSize(1);
+                    return new ByteArrayInputStream(new byte[] {4, 5, 6}) {
+                        @Override
+                        public void close() {
+                            closed.incrementAndGet();
+                        }
+                    };
+                }, 3, "039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81"));
+        var service = new DocumentExtractionService(documents,
+                (file, limits) -> { throw new AssertionError("Processor must not execute"); },
+                100, 1024, 30, capacity);
+        assertThatThrownBy(() -> service.extract("owner", id))
+                .isInstanceOfSatisfying(ProcessingFailure.class,
+                        failure -> assertThat(failure.code()).isEqualTo(
+                                ProcessingFailure.Code.CONTENT_INTEGRITY_FAILURE));
+        assertThat(created).hasSize(1);
+        for (Path file : created) {
+            assertThat(Files.notExists(file)).isTrue();
+        }
+        assertThat(closed.get()).isEqualTo(1);
+        assertThat(capacity.availablePermits()).isEqualTo(1);
+    }
+
+    private static java.util.Set<Path> extractionFiles(Path directory)
+            throws IOException {
+        try (var paths = Files.list(directory)) {
+            return paths.filter(path -> path.getFileName().toString()
+                            .startsWith("docgrid-extraction-"))
+                    .filter(path -> path.getFileName().toString().endsWith(".pdf"))
+                    .collect(java.util.stream.Collectors.toSet());
+        }
     }
 
     private Path createOriginal(UUID id, byte[] bytes)

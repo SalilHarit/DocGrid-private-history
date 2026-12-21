@@ -73,6 +73,9 @@ class JobExecutionWorkerTests {
             LocalJobResultStorage.keyFor(
                     claim.jobId(), claim.leaseToken());
 
+    private final PublishedResult descriptor =
+            new PublishedResult(key, 100, "a".repeat(64));
+
     private final JobExecutionWorker worker =
             new JobExecutionWorker(
                     repository, extraction, storage);
@@ -95,7 +98,7 @@ class JobExecutionWorkerTests {
         successfulPublication();
 
         when(repository.complete(
-                claim.jobId(), claim.leaseToken(), key))
+                claim.jobId(), claim.leaseToken(), descriptor))
                 .thenReturn(true);
 
         assertThat(run()).isEqualTo(
@@ -121,7 +124,7 @@ class JobExecutionWorkerTests {
                 claim.jobId(), claim.leaseToken(), publishedContent);
 
         order.verify(repository).complete(
-                claim.jobId(), claim.leaseToken(), key);
+                claim.jobId(), claim.leaseToken(), descriptor);
 
         order.verifyNoMoreInteractions();
     }
@@ -166,7 +169,7 @@ class JobExecutionWorkerTests {
         verifyNoInteractions(extraction, storage);
 
         verify(repository, never()).complete(
-                any(), any(), anyString());
+                any(), any(), any(PublishedResult.class));
     }
 
     @Test
@@ -178,7 +181,7 @@ class JobExecutionWorkerTests {
         verifyNoInteractions(extraction, storage);
 
         verify(repository, never()).complete(
-                any(), any(), anyString());
+                any(), any(), any(PublishedResult.class));
     }
 
     @Test
@@ -200,7 +203,7 @@ class JobExecutionWorkerTests {
         verifyNoInteractions(storage);
 
         verify(repository, never()).complete(
-                any(), any(), anyString());
+                any(), any(), any(PublishedResult.class));
     }
 
     @Test
@@ -231,7 +234,28 @@ class JobExecutionWorkerTests {
                 true);
 
         verify(repository, never()).complete(
-                any(), any(), anyString());
+                any(), any(), any(PublishedResult.class));
+    }
+
+    @Test
+    void foreignPublicationCannotReachCompletion() throws Exception {
+        liveLease();
+        successfulExtraction();
+
+        when(storage.publish(
+                claim.jobId(), claim.leaseToken(), publishedContent))
+                .thenReturn(new PublishedResult(
+                        PublishedResult.keyFor(claim.jobId(), UUID.randomUUID()),
+                        100, "a".repeat(64)));
+        when(repository.fail(
+                claim.jobId(), claim.leaseToken(), "INTERNAL_ERROR", true))
+                .thenReturn(true);
+
+        assertThat(run()).isEqualTo(ExecutionOutcome.FAILURE_RECORDED);
+        verify(repository, never()).complete(
+                any(), any(), any(PublishedResult.class));
+        verify(repository).fail(
+                claim.jobId(), claim.leaseToken(), "INTERNAL_ERROR", true);
     }
 
     @Test
@@ -246,7 +270,7 @@ class JobExecutionWorkerTests {
                 ExecutionOutcome.LEASE_LOST);
 
         verify(repository).complete(
-                claim.jobId(), claim.leaseToken(), key);
+                claim.jobId(), claim.leaseToken(), descriptor);
 
         verify(repository, never()).fail(
                 any(), any(), anyString(), anyBoolean());
@@ -267,7 +291,8 @@ class JobExecutionWorkerTests {
                 repository, extraction, realStorage);
 
         when(repository.complete(
-                claim.jobId(), claim.leaseToken(), key))
+                eq(claim.jobId()), eq(claim.leaseToken()),
+                any(PublishedResult.class)))
                 .thenThrow(
                         new DataAccessResourceFailureException(
                                 "Injected lost commit acknowledgement"));
@@ -283,9 +308,20 @@ class JobExecutionWorkerTests {
 
         assertThat(published).isRegularFile();
 
+        byte[] bytes = Files.readAllBytes(published);
+        var captured = org.mockito.ArgumentCaptor.forClass(PublishedResult.class);
+        verify(repository).complete(
+                eq(claim.jobId()), eq(claim.leaseToken()), captured.capture());
+        assertThat(captured.getValue().key()).isEqualTo(key);
+        assertThat(captured.getValue().sizeBytes()).isEqualTo(bytes.length);
+        assertThat(captured.getValue().sha256()).isEqualTo(
+                java.util.HexFormat.of().formatHex(
+                        java.security.MessageDigest.getInstance("SHA-256")
+                                .digest(bytes)));
+
         var envelope = JsonMapper.builder().build()
                 .readValue(
-                        Files.readAllBytes(published),
+                        bytes,
                         LocalJobResultStorage.ResultEnvelope.class);
 
         assertThat(envelope.text())
@@ -452,9 +488,7 @@ class JobExecutionWorkerTests {
 
         when(storage.publish(
                 claim.jobId(), claim.leaseToken(), publishedContent))
-                .thenReturn(
-                        new PublishedResult(
-                                key, 100, "fixture-digest"));
+                .thenReturn(descriptor);
     }
 
     private void verifyProcessingFailure(
@@ -486,6 +520,6 @@ class JobExecutionWorkerTests {
         verifyNoInteractions(storage);
 
         verify(repository, never()).complete(
-                any(), any(), anyString());
+                any(), any(), any(PublishedResult.class));
     }
 }

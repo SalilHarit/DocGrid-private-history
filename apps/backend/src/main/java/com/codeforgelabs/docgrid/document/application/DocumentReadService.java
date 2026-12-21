@@ -87,7 +87,7 @@ public class DocumentReadService {
         OwnedVersion version = findOwnedVersion(username, documentId);
         long size = version.metadata().sizeBytes();
         try {
-            return new Download(storage.original(version.objectId(), version.storageKey(), size), size);
+            return new Download(storage.original(version.objectId(), version.storageKey(), size), size, version.metadata().sha256());
         } catch (IOException failure) {
             log.warn("Private original unavailable for object {}", version.objectId());
             throw storageUnavailable(failure);
@@ -153,7 +153,8 @@ public class DocumentReadService {
                             version.objectId(),
                             version.storageKey(),
                             size),
-                    size);
+                    size,
+                    version.metadata().sha256());
 
         } catch (IOException failure) {
             log.warn(
@@ -201,5 +202,5 @@ public class DocumentReadService {
 
     public record DocumentPage(List<DocumentMetadata> items, int page, int size, long totalElements) {}
 
-    public record Download(OriginalContent content, long size) {}
+    public record Download(OriginalContent content, long size, String sha256) {}
 }

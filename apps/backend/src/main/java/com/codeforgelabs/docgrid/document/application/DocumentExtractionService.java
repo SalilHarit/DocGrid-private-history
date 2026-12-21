@@ -223,6 +223,7 @@ public class DocumentExtractionService implements ReservedDocumentExtraction {
         try (var input = original.content().openStream();
              var output = Files.newOutputStream(target)) {
 
+            var digest = sha256Digest();
             byte[] buffer = new byte[64 * 1024];
             long copied = 0;
             int read;
@@ -236,6 +237,7 @@ public class DocumentExtractionService implements ReservedDocumentExtraction {
                             "Original size changed during extraction");
                 }
 
+                digest.update(buffer, 0, read);
                 output.write(buffer, 0, read);
             }
 
@@ -243,9 +245,21 @@ public class DocumentExtractionService implements ReservedDocumentExtraction {
                 throw new IOException(
                         "Original size does not match metadata");
             }
+            String actual = java.util.HexFormat.of().formatHex(digest.digest());
+            if (!actual.equals(original.sha256())) {
+                throw new ProcessingFailure(Code.CONTENT_INTEGRITY_FAILURE, "Document content failed integrity verification");
+            }
 
         } catch (IOException failure) {
             throw unavailable(failure);
+        }
+    }
+
+    private static java.security.MessageDigest sha256Digest() {
+        try {
+            return java.security.MessageDigest.getInstance("SHA-256");
+        } catch (java.security.NoSuchAlgorithmException failure) {
+            throw new IllegalStateException("Required SHA-256 algorithm unavailable", failure);
         }
     }
 
