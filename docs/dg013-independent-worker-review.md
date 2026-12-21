@@ -146,3 +146,9 @@ limit access to the authorized workspace and assigned object as required by
 Action and Resource arrays and their ordering. Statements remain order-sensitive.
 Runtime checks do not attest every running image or flag. Conditional publication,
 service authentication, power-loss durability and SDK integration remain separate work.
+## O5 and M06 functional verification
+
+The earlier pending-T07 statements describe the historical G02/G03 checkpoints.
+O5 now supplies local independent OCR worker and crash-recovery evidence:
+[DG-013 OCR verification](dg013-ocr-verification.md).
+Formal acceptance and credential remediation remain pending.
