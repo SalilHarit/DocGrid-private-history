@@ -8,6 +8,7 @@ import org.springframework.http.HttpStatusCode;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;
 import java.util.UUID;
 import java.util.Optional;
+import java.util.Set;
 import org.springframework.context.annotation.Profile;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -25,7 +26,13 @@ public class RemoteJobService {
         this.jobs = jobs; this.jdbc = jdbc; this.verifier = verifier;
     }
     public Optional<RemoteClaim> claim(String worker) {
-        return jobs.claimNext(worker).map(c -> jdbc.queryForObject("""
+        return describe(jobs.claimNext(worker));
+    }
+    public Optional<RemoteClaim> claim(String worker, Set<String> processors) {
+        return describe(jobs.claimNext(worker, processors));
+    }
+    private Optional<RemoteClaim> describe(Optional<JobClaim> claim) {
+        return claim.map(c -> jdbc.queryForObject("""
             SELECT o.id, o.storage_key, o.size_bytes, encode(o.sha256,'hex') AS digest
             FROM docgrid.document_version v JOIN docgrid.stored_object o ON o.id=v.object_id
             WHERE v.id=? AND v.document_id=?

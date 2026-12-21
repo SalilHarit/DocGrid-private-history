@@ -6,6 +6,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.security.Principal;
 import java.util.UUID;
+import java.util.Set;
+import com.codeforgelabs.docgrid.job.application.JobCoordinationPort;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.dao.DataAccessException;
@@ -39,7 +41,24 @@ public class RemoteJobController {
         if (request.getInputStream().read() != -1) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
         }
-        var claim = service.claim(p.getName());
+        var headers = request.getHeaders("X-DocGrid-Processors");
+        final java.util.Optional<com.codeforgelabs.docgrid.job.application.RemoteClaim> claim;
+        if (!headers.hasMoreElements()) {
+            claim = service.claim(p.getName());
+        } else {
+            String value = headers.nextElement();
+            if (headers.hasMoreElements() || value.length() > 128) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+            Set<String> processors;
+            try {
+                processors = JobCoordinationPort.validateProcessors(
+                        Set.of(value.split(",", -1)));
+            } catch (IllegalArgumentException invalid) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+            }
+            claim = service.claim(p.getName(), processors);
+        }
         return claim.isPresent() ? ResponseEntity.ok().header("Cache-Control", "no-store").body(claim.get())
                 : response(true);
     }

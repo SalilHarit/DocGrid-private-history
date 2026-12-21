@@ -343,6 +343,60 @@ class JobLifecycleTests {
     }
 
     @Test
+    void defaultNativeClaimNeverConsumesQueuedOcrJob() {
+        UUID nativeJob = createJob();
+        UUID ocrJob = createOcrJob(nativeJob);
+        assertThat(repository.claimNext("native-worker").orElseThrow().jobId())
+                .isEqualTo(nativeJob);
+        assertThat(repository.claimNext("native-worker")).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT attempt_count FROM docgrid.processing_job WHERE id = ?
+                """, Integer.class, ocrJob)).isZero();
+        assertThat(repository.claimNext("ocr-worker", java.util.Set.of("ocr-pdf-v1"))
+                .orElseThrow().jobId()).isEqualTo(ocrJob);
+    }
+
+    @Test
+    void explicitOcrOnlyClaimSkipsNativeJob() {
+        UUID nativeJob = createJob();
+        UUID ocrJob = createOcrJob(nativeJob);
+        assertThat(repository.claimNext("ocr-only", java.util.Set.of("ocr-pdf-v1"))
+                .orElseThrow().jobId()).isEqualTo(ocrJob);
+        assertThat(repository.claimNext("ocr-only", java.util.Set.of("ocr-pdf-v1")))
+                .isEmpty();
+        assertThat(repository.claimNext("dual", java.util.Set.of("native-pdf-v1", "ocr-pdf-v1"))
+                .orElseThrow().jobId()).isEqualTo(nativeJob);
+    }
+
+    @Test
+    void rejectsUnknownProcessorCapabilitiesBeforeClaiming() {
+        UUID job = createJob();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> repository.claimNext("invalid", java.util.Set.of("unknown")))
+                .isInstanceOf(org.springframework.dao.InvalidDataAccessApiUsageException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported processor capabilities");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> repository.claimNext("invalid", java.util.Set.of()))
+                .isInstanceOf(org.springframework.dao.InvalidDataAccessApiUsageException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported processor capabilities");
+        assertThat(repository.claimNext("native-worker").orElseThrow().jobId())
+                .isEqualTo(job);
+    }
+
+    private UUID createOcrJob(UUID nativeJob) {
+        UUID id = UUID.randomUUID();
+        assertThat(jdbc.update("""
+                INSERT INTO docgrid.processing_job
+                    (id, document_id, version_id, workspace_id, owner_id, type, processor_version)
+                SELECT ?, document_id, version_id, workspace_id, owner_id, 'OCR_TEXT', 'ocr-pdf-v1'
+                FROM docgrid.processing_job WHERE id = ?
+                """, id, nativeJob)).isEqualTo(1);
+        return id;
+    }
+
+    @Test
     void emptyQueueReturnsNoClaim() {
         assertThat(repository.claimNext("idle-worker"))
                 .isEmpty();

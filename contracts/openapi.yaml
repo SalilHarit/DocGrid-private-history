@@ -418,7 +418,7 @@ components:
           format: uuid
         type:
           type: string
-          enum: [EXTRACT_TEXT]
+          enum: [EXTRACT_TEXT, OCR_TEXT]
     JobCancellation:
       type: object
       required: [id, state]
@@ -452,7 +452,7 @@ components:
           format: uuid
         type:
           type: string
-          enum: [EXTRACT_TEXT]
+          enum: [EXTRACT_TEXT, OCR_TEXT]
         processorVersion:
           type: string
         state:

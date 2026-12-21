@@ -7,6 +7,7 @@ import com.codeforgelabs.docgrid.storage.PublishedResult;
 import java.time.OffsetDateTime;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
@@ -39,7 +40,14 @@ public class JobLifecycleRepository implements JobCoordinationPort {
         transactions.setTimeout(10);
     }
 
+    @Override
     public Optional<JobClaim> claimNext(String workerId) {
+        return claimNext(workerId, Set.of(NATIVE_PROCESSOR));
+    }
+
+    @Override
+    public Optional<JobClaim> claimNext(String workerId, Set<String> processors) {
+        Set<String> supported = JobCoordinationPort.validateProcessors(processors);
 
         if (workerId == null || workerId.isBlank()) {
             throw new IllegalArgumentException("Worker ID is required");
@@ -56,6 +64,8 @@ public class JobLifecycleRepository implements JobCoordinationPort {
                         SELECT id
                         FROM docgrid.processing_job
                         WHERE state IN ('QUEUED', 'RETRY_WAIT')
+                          AND ((? AND processor_version = 'native-pdf-v1')
+                            OR (? AND processor_version = 'ocr-pdf-v1'))
                           AND next_run_at <= clock_timestamp()
                           AND attempt_count < max_attempts
                         ORDER BY next_run_at, id
@@ -98,6 +108,8 @@ public class JobLifecycleRepository implements JobCoordinationPort {
                             rs.getObject(
                                     "lease_until",
                                     OffsetDateTime.class)),
+                    supported.contains(NATIVE_PROCESSOR),
+                    supported.contains(OCR_PROCESSOR),
                     token);
 
             if (claims.isEmpty()) {

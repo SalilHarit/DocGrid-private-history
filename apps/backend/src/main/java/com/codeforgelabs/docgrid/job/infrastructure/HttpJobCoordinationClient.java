@@ -18,6 +18,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -58,7 +59,14 @@ public final class HttpJobCoordinationClient implements JobCoordinationPort, Aut
     }
 
     public Optional<RemoteClaim> claimRemote() {
-        var response = post("/claim", null);
+        return claimRemoteWithCapabilities(Set.of(NATIVE_PROCESSOR));
+    }
+
+    public Optional<RemoteClaim> claimRemoteWithCapabilities(Set<String> processors) {
+        Set<String> supported = JobCoordinationPort.validateProcessors(processors);
+        String capabilities = supported.equals(Set.of(NATIVE_PROCESSOR))
+                ? null : String.join(",", supported.stream().sorted().toList());
+        var response = post("/claim", null, capabilities);
         if (response.statusCode() == 204 && response.body().length == 0) return Optional.empty();
         if (response.statusCode() != 200) throw unexpected(response.statusCode());
         if (!response.headers().firstValue("Content-Type").orElse("")
@@ -69,6 +77,8 @@ public final class HttpJobCoordinationClient implements JobCoordinationPort, Aut
             RemoteClaim claim = json.readValue(response.body(), RemoteClaim.class);
             if (claim == null || claim.claim() == null || claim.claim().jobId() == null
                     || claim.claim().leaseToken() == null || claim.claim().documentId() == null
+                    || claim.claim().processorVersion() == null
+                    || !supported.contains(claim.claim().processorVersion())
                     || claim.objectId() == null || claim.sizeBytes() < 1
                     || claim.sha256() == null || !claim.sha256().matches("[0-9a-f]{64}")
                     || !(claim.objectId() + "/original.pdf").equals(claim.storageKey())) {
@@ -84,6 +94,12 @@ public final class HttpJobCoordinationClient implements JobCoordinationPort, Aut
     public Optional<JobClaim> claimNext(String workerId) {
         if (!worker.equals(workerId)) throw new IllegalArgumentException("Worker identity mismatch");
         return claimRemote().map(RemoteClaim::claim);
+    }
+
+    @Override
+    public Optional<JobClaim> claimNext(String workerId, Set<String> processors) {
+        if (!worker.equals(workerId)) throw new IllegalArgumentException("Worker identity mismatch");
+        return claimRemoteWithCapabilities(processors).map(RemoteClaim::claim);
     }
 
     @Override
@@ -116,11 +132,16 @@ public final class HttpJobCoordinationClient implements JobCoordinationPort, Aut
     }
 
     private HttpResponse<byte[]> post(String path, Object body) {
+        return post(path, body, null);
+    }
+
+    private HttpResponse<byte[]> post(String path, Object body, String capabilities) {
         var builder = HttpRequest.newBuilder(endpoint.resolve("/internal/v1/jobs" + path))
                 .timeout(TIMEOUT)
                 .header("Authorization", authorization)
                 .header("X-DocGrid-Worker", "1")
                 .header("Accept", "application/json");
+        if (capabilities != null) builder.header("X-DocGrid-Processors", capabilities);
         if (body == null) {
             builder.POST(HttpRequest.BodyPublishers.noBody());
         } else {
