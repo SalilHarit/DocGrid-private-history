@@ -92,4 +92,23 @@ class ModuleArchitectureTests {
                     .should().dependOnClassesThat()
                     .haveFullyQualifiedName(
                             "com.codeforgelabs.docgrid.storage.LocalJobResultStorage");
+
+    @ArchTest
+    static final ArchRule AR_10_DOCUMENT_READ_NO_LOCAL_UPLOAD_STORAGE =
+            noClasses()
+                    .that().haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.document.application.DocumentReadService")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalUploadStorage");
+
+    @ArchTest
+    static final ArchRule AR_11_NO_SPRING_RESOURCE_OUTSIDE_API =
+            noClasses()
+                    .that().resideInAnyPackage(
+                            "..docgrid.storage..",
+                            "..docgrid.document.application..",
+                            "..docgrid.job.application..")
+                    .should().dependOnClassesThat()
+                    .resideInAPackage("org.springframework.core.io..");
 }

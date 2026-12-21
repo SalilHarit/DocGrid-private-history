@@ -17,15 +17,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
-import org.springframework.core.io.InputStreamResource;
-import org.springframework.core.io.Resource;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
 @Profile("dev")
-public class LocalUploadStorage {
+public class LocalUploadStorage implements OriginalDocumentReader {
     private static final Logger log = LoggerFactory.getLogger(LocalUploadStorage.class);
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final String ORIGINAL_NAME = "original.pdf";
@@ -148,16 +146,17 @@ public class LocalUploadStorage {
         }
     }
 
-    public Resource original(UUID objectId, String storageKey, long expectedSize) throws IOException {
+    @Override
+    public OriginalContent original(UUID objectId, String storageKey, long expectedSize) throws IOException {
         if (!keyFor(objectId).equals(storageKey)) {
             throw new IOException("Original storage key does not match its object");
         }
         Path path = root.resolve(objectId.toString()).resolve(ORIGINAL_NAME);
         validateOriginal(path, expectedSize);
-        return new InputStreamResource(() -> {
+        return () -> {
             validateOriginal(path, expectedSize);
             return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
-        }, "Private PDF original");
+        };
     }
 
     public void discardOriginal(UUID objectId) {

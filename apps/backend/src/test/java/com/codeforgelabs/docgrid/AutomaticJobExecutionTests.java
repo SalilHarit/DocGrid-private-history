@@ -347,8 +347,8 @@ class AutomaticJobExecutionTests {
 
         // Occupy extraction capacity so automatic dispatch
         // cannot claim the fixture before the test does.
-        try (var first = capacity.tryReserve().orElseThrow();
-             var second = capacity.tryReserve().orElseThrow()) {
+        try (var first = reserveExtractionCapacity();
+             var second = reserveExtractionCapacity()) {
 
             UUID job = submit(fixture.version());
 
@@ -698,11 +698,8 @@ class AutomaticJobExecutionTests {
                     job, lease, "stale-result"))
                     .isFalse();
 
-            assertThat(executor.availableWorkerSlots())
-                    .isEqualTo(executor.limit());
-
-            assertThat(capacity.availablePermits())
-                    .isEqualTo(capacity.limit());
+            // Automatic dispatch may transiently reserve capacity.
+            awaitIdle();
 
             System.out.println(
                     "ACTIVE_CANCEL_COMPLETE job=" + job
@@ -970,6 +967,33 @@ class AutomaticJobExecutionTests {
 
             return expected.equals(current);
         }, "Job " + job + " expected " + expected);
+    }
+
+    private ExtractionCapacity.Reservation reserveExtractionCapacity()
+            throws InterruptedException {
+
+        long deadline = System.nanoTime()
+                + Duration.ofSeconds(10).toNanos();
+
+        while (true) {
+
+            var reservation = capacity.tryReserve();
+
+            if (reservation.isPresent()) {
+                return reservation.orElseThrow();
+            }
+
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError(
+                        "Timed out acquiring extraction capacity"
+                        + "; available=" + capacity.availablePermits()
+                        + "; limit=" + capacity.limit()
+                        + "; workerSlots="
+                        + executor.availableWorkerSlots());
+            }
+
+            Thread.sleep(10);
+        }
     }
 
     private void awaitIdle() throws Exception {

@@ -14,8 +14,10 @@ import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure.Disposition;
 import com.codeforgelabs.docgrid.processing.PdfTextProcessor;
 import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
+import com.codeforgelabs.docgrid.storage.OriginalContent;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,7 +28,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.core.io.ByteArrayResource;
 import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -93,7 +94,7 @@ class ProcessingFailureTests {
         when(documents.downloadVersion(
                 document, version, workspace, owner))
                 .thenReturn(new DocumentReadService.Download(
-                        new ByteArrayResource(new byte[0]),
+                        () -> new ByteArrayInputStream(new byte[0]),
                         50L * 1024 * 1024 + 1));
 
         var service = service(documents, mustNotProcess());
@@ -211,10 +212,10 @@ class ProcessingFailureTests {
 
         var cause = new IOException("Injected original read failure");
 
-        var resource = mock(org.springframework.core.io.Resource.class);
+        var resource = mock(OriginalContent.class);
 
         try {
-            when(resource.getInputStream()).thenThrow(cause);
+            when(resource.openStream()).thenThrow(cause);
         } catch (IOException failure) {
             throw new AssertionError(failure);
         }
@@ -381,7 +382,7 @@ class ProcessingFailureTests {
         byte[] bytes = {1, 2, 3};
 
         return new DocumentReadService.Download(
-                new ByteArrayResource(bytes), bytes.length);
+                () -> new ByteArrayInputStream(bytes), bytes.length);
     }
 
     private static void expectFailure(

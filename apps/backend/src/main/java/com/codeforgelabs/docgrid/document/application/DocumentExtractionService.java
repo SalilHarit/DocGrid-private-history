@@ -220,7 +220,7 @@ public class DocumentExtractionService implements ReservedDocumentExtraction {
             DocumentReadService.Download original,
             Path target) {
 
-        try (var input = original.content().getInputStream();
+        try (var input = original.content().openStream();
              var output = Files.newOutputStream(target)) {
 
             byte[] buffer = new byte[64 * 1024];

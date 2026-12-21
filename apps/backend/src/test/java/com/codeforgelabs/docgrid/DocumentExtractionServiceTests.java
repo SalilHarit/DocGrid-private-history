@@ -13,6 +13,7 @@ import com.codeforgelabs.docgrid.processing.ProcessingFailure;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 
 import java.io.IOException;
+import java.io.ByteArrayInputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.UUID;
@@ -24,7 +25,6 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
-import org.springframework.core.io.ByteArrayResource;
 
 class DocumentExtractionServiceTests {
 
@@ -494,7 +494,7 @@ class DocumentExtractionServiceTests {
         byte[] bytes = {1, 2, 3};
 
         return new DocumentReadService.Download(
-                new ByteArrayResource(bytes), bytes.length);
+                () -> new ByteArrayInputStream(bytes), bytes.length);
     }
 
     private static DocumentProcessor.Result result() {
