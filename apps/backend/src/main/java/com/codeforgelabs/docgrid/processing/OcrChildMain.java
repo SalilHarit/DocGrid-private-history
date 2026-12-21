@@ -18,7 +18,21 @@ public final class OcrChildMain {
     private OcrChildMain() {}
 
     public static void main(String[] args) {
-        System.exit(run(args));
+        // The external protocol includes the immediate parent PID.
+        if (args.length != 7) System.exit(INTERNAL_FAILURE);
+        final long expectedParent;
+        try { expectedParent = Long.parseLong(args[6]); }
+        catch (NumberFormatException invalid) { System.exit(INTERNAL_FAILURE); return; }
+        var parent = ProcessHandle.current().parent()
+                .filter(handle -> handle.pid() == expectedParent && handle.isAlive());
+        if (parent.isEmpty()) System.exit(INTERNAL_FAILURE);
+        parent.orElseThrow().onExit().thenRun(() -> {
+            // Best-effort containment if the worker is forcibly killed.
+            ProcessHandle.current().descendants().forEach(ProcessHandle::destroyForcibly);
+            Runtime.getRuntime().halt(INTERNAL_FAILURE);
+        });
+        if (!parent.orElseThrow().isAlive()) System.exit(INTERNAL_FAILURE);
+        System.exit(run(java.util.Arrays.copyOf(args, 6)));
     }
 
     static int run(String[] args) {

@@ -16,6 +16,17 @@ public final class WorkerMain {
     public static void main(String[] args) throws Exception {
         int slots = Integer.parseInt(System.getenv().getOrDefault("DOCGRID_WORKER_SLOTS", "2"));
         if (slots < 1 || slots > 8) throw new IllegalArgumentException("Worker slots must be 1..8");
+        String ocrSetting = System.getenv("DOCGRID_OCR_TESSERACT");
+        final Path ocrExecutable;
+        if (ocrSetting == null || ocrSetting.isBlank()) {
+            ocrExecutable = null;
+        } else {
+            ocrExecutable = Path.of(ocrSetting).toAbsolutePath().normalize();
+            if (!java.nio.file.Files.isRegularFile(ocrExecutable)
+                    || !java.nio.file.Files.isRegularFile(ocrExecutable.getParent().resolve("tessdata/eng.traineddata"))) {
+                throw new IllegalArgumentException("OCR executable or English language data unavailable");
+            }
+        }
         String user = required("DOCGRID_WORKER_USER");
         var json = JsonMapper.builder().findAndAddModules().build();
         var properties = new S3StorageProperties(URI.create("http://127.0.0.1:8333"), "us-east-1", Path.of(required("DOCGRID_WORKER_S3_FILE")));
@@ -36,18 +47,32 @@ public final class WorkerMain {
             }, "worker-shutdown");
             Runtime.getRuntime().addShutdownHook(hook);
             System.out.println("WORKER_READY pid=" + ProcessHandle.current().pid());
-            for (int i = 0; i < slots; i++) pool.submit(() -> {
+            for (int i = 0; i < slots; i++) {
+                final boolean ocrLane = ocrExecutable != null && i == 0;
+                pool.submit(() -> {
                 while (!stopping.get() && !Thread.currentThread().isInterrupted()) {
                     try (var reservation = capacity.tryReserve().orElseThrow()) {
-                        var remote = http.claimRemote();
+                        var remote = ocrLane
+                                ? http.claimRemoteWithCapabilities(Set.of(
+                                        JobCoordinationPort.NATIVE_PROCESSOR, JobCoordinationPort.OCR_PROCESSOR))
+                                : http.claimRemote();
                         if (remote.isPresent()) {
                             var r = remote.orElseThrow(); var c = r.claim();
                             try (var registration = heartbeat.register(c)) {
                                 ReservedDocumentExtraction adapter = (d,v,w,o,permit) -> permit.execute(capacity, () -> {
-                                    if (!Objects.equals(d,c.documentId()) || !Objects.equals(v,c.versionId()) || !Objects.equals(w,c.workspaceId()) || !Objects.equals(o,c.ownerId()) || v == null || w == null || o == null || c.attemptNumber() < 1 || !"EXTRACT_TEXT".equals(c.type()) || !"native-pdf-v1".equals(c.processorVersion()))
+                                    boolean nativeJob = "EXTRACT_TEXT".equals(c.type())
+                                            && JobCoordinationPort.NATIVE_PROCESSOR.equals(c.processorVersion());
+                                    boolean ocrJob = "OCR_TEXT".equals(c.type())
+                                            && JobCoordinationPort.OCR_PROCESSOR.equals(c.processorVersion()) && ocrLane;
+                                    if (!Objects.equals(d,c.documentId()) || !Objects.equals(v,c.versionId()) || !Objects.equals(w,c.workspaceId()) || !Objects.equals(o,c.ownerId()) || v == null || w == null || o == null || c.attemptNumber() < 1 || !(nativeJob || ocrJob))
                                         throw new ProcessingFailure(ProcessingFailure.Code.INTERNAL_ERROR,"Invalid execution descriptor");
+                                    var selected = ocrJob ? new OriginalExtraction(
+                                            new IsolatedOcrProcessor(ocrExecutable,
+                                                    () -> stopping.get() || registration.leaseLost()),
+                                            new DocumentProcessor.Limits(20, 1048576, Duration.ofSeconds(60)))
+                                            : extraction;
                                     if (r.sizeBytes() > 50L*1024*1024) throw new ProcessingFailure(ProcessingFailure.Code.INPUT_LIMIT_EXCEEDED,"Input too large");
-                                    try { return extraction.extractOriginal(d, new OriginalExtraction.Original(reader.original(r.objectId(),r.storageKey(),r.sizeBytes()),r.sizeBytes(),r.sha256())); }
+                                    try { return selected.extractOriginal(d, new OriginalExtraction.Original(reader.original(r.objectId(),r.storageKey(),r.sizeBytes()),r.sizeBytes(),r.sha256())); }
                                     catch (java.io.IOException e) { throw new ProcessingFailure(ProcessingFailure.Code.STORAGE_UNAVAILABLE,"Original unavailable",e); }
                                 });
                                 var outcome = new JobExecutionWorker(http, adapter, storage).execute(c,reservation);
@@ -57,7 +82,8 @@ public final class WorkerMain {
                     } catch (RuntimeException e) { System.err.println("Worker cycle unconfirmed: "+e.getClass().getSimpleName()); }
                     try { Thread.sleep(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
                 }
-            });
+                });
+            }
             while (!pool.awaitTermination(1, TimeUnit.SECONDS)) { }
         }
     }
