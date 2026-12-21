@@ -3,6 +3,8 @@ Baseline: 2026-11-30 â€¢ Status: owner approved the design baseline and M01 
 
 DocGrid is a self-hosted PDF processing and search project for learning Java backend engineering and distributed systems. The backend scaffold lives in `apps/backend`. Document upload and retrieval begin in M02.
 
+[DG-013 local storage provisioning and security checks](docs/dg013-independent-worker-review.md#g0343-local-storage-security-regression)
+
 ## Reading order
 1. `docs/01-charter.md` â€” business scope and stakeholders.
 2. `docs/02-SRS.md` â€” normative requirements and acceptance criteria.

@@ -1,0 +1,63 @@
+services:
+  seaweedfs:
+    image: docker.io/chrislusf/seaweedfs@sha256:f26673b1a6c7545d8b68f70513ebe07b71d2c5d1173357039e5b679bcb5ea168
+    command:
+      - mini
+      - -dir=/data
+      - -ip=seaweedfs
+      - -ip.bind=0.0.0.0
+      - -s3.port=8333
+      - -s3.region=us-east-1
+      - -s3.autoCreateBucket=false
+      - -s3.iam.readOnly=true
+      - -s3.iam.selfServiceRequiresGrant=true
+      - -s3.config=/etc/seaweedfs/s3.json
+      - -bucket=docgrid-originals,docgrid-results
+      - -s3.port.iceberg=0
+      - -s3.port.lance=0
+      - -master.telemetry=false
+      - -master.volumeSizeLimitMB=128
+      - -volume.max=16
+      - -mq.broker=false
+      - -vector=false
+      - -webdav=false
+      - -admin.ui=false
+      - -admin.allowInsecureBind=false
+    volumes:
+      - storage-data:/data
+      - ./secrets/s3.json:/etc/seaweedfs/s3.json:ro
+    cpus: 1.0
+    mem_limit: 512m
+    pids_limit: 128
+    networks:
+      - storage
+
+  storage-proxy:
+    image: docker.io/library/haproxy@sha256:b0277d2d1dd31051fc74fe5f81b3ed1c9df10046b43a5ec3cf7eb3ce1e7a7d62
+    command: ["haproxy", "-W", "-db", "-f", "/usr/local/etc/haproxy/haproxy.cfg"]
+    depends_on:
+      - seaweedfs
+    ports:
+      - "127.0.0.1:8333:8333"
+    volumes:
+      - ./haproxy.storage.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+    cpus: 0.25
+    mem_limit: 64m
+    pids_limit: 32
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - storage
+      - ingress
+
+networks:
+  storage:
+    internal: true
+  ingress:
+    driver: bridge
+
+volumes:
+  storage-data:
