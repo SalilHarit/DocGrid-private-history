@@ -14,7 +14,9 @@ import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 import com.codeforgelabs.docgrid.storage.LocalJobResultStorage;
-import com.codeforgelabs.docgrid.storage.LocalJobResultStorage.PublishedResult;
+import com.codeforgelabs.docgrid.storage.JobResultStorage;
+import com.codeforgelabs.docgrid.storage.PublishedResult;
+import com.codeforgelabs.docgrid.storage.ResultContent;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -38,8 +40,8 @@ class JobExecutionWorkerTests {
     private final DocumentExtractionService extraction =
             mock(DocumentExtractionService.class);
 
-    private final LocalJobResultStorage storage =
-            mock(LocalJobResultStorage.class);
+    private final JobResultStorage storage =
+            mock(JobResultStorage.class);
 
     private final ExtractionCapacity capacity =
             new ExtractionCapacity(1);
@@ -61,8 +63,8 @@ class JobExecutionWorkerTests {
             Outcome.EXTRACTED,
             "Worker fixture");
 
-    private final LocalJobResultStorage.ResultContent publishedContent =
-            new LocalJobResultStorage.ResultContent(
+    private final ResultContent publishedContent =
+            new ResultContent(
                     result.documentId(),
                     result.outcome().name(),
                     result.text());

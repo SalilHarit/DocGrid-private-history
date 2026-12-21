@@ -25,13 +25,9 @@ import tools.jackson.databind.json.JsonMapper;
 
 @Component
 @Profile("dev")
-public class LocalJobResultStorage {
+public class LocalJobResultStorage implements JobResultStorage {
 
-    public record ResultContent(
-            UUID documentId,
-            String outcome,
-            String text) {
-    }
+
 
 
     private static final String NAMESPACE = "job-results";
@@ -62,6 +58,7 @@ public class LocalJobResultStorage {
      * The caller must subsequently complete the job using
      * the same lease token.
      */
+    @Override
     public PublishedResult publish(
             UUID jobId,
             UUID leaseToken,
@@ -234,11 +231,7 @@ public class LocalJobResultStorage {
         }
     }
 
-    public record PublishedResult(
-            String key,
-            long sizeBytes,
-            String sha256) {
-    }
+
 
     public record ResultEnvelope(
             int schemaVersion,

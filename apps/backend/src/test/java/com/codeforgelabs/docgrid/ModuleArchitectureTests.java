@@ -84,4 +84,12 @@ class ModuleArchitectureTests {
                             "..infrastructure..")
                     .should().dependOnClassesThat()
                     .resideInAPackage("..api..");
+
+    @ArchTest
+    static final ArchRule AR_09_APPLICATION_NO_LOCAL_RESULT_STORAGE =
+            noClasses()
+                    .that().resideInAPackage("..application..")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalJobResultStorage");
 }

@@ -3,7 +3,9 @@ package com.codeforgelabs.docgrid.job.application;
 import com.codeforgelabs.docgrid.document.application.ReservedDocumentExtraction;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;
-import com.codeforgelabs.docgrid.storage.LocalJobResultStorage;
+import com.codeforgelabs.docgrid.storage.JobResultStorage;
+import com.codeforgelabs.docgrid.storage.PublishedResult;
+import com.codeforgelabs.docgrid.storage.ResultContent;
 
 import java.io.IOException;
 import java.util.Objects;
@@ -25,12 +27,12 @@ public class JobExecutionWorker {
 
     private final ReservedDocumentExtraction extraction;
 
-    private final LocalJobResultStorage storage;
+    private final JobResultStorage storage;
 
     public JobExecutionWorker(
             JobCoordinationPort repository,
             ReservedDocumentExtraction extraction,
-            LocalJobResultStorage storage) {
+            JobResultStorage storage) {
 
         this.repository = repository;
         this.extraction = extraction;
@@ -134,14 +136,14 @@ public class JobExecutionWorker {
             return acknowledgeOrLose(claim);
         }
 
-        LocalJobResultStorage.PublishedResult published;
+        PublishedResult published;
 
         try {
 
             published = storage.publish(
                     claim.jobId(),
                     claim.leaseToken(),
-                    new LocalJobResultStorage.ResultContent(
+                    new ResultContent(
                             result.documentId(),
                             result.outcome().name(),
                             result.text()));
