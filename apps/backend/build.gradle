@@ -62,6 +62,7 @@ sourceSets {
     worker {
         java.srcDirs = ['src/main/java', 'src/worker/java']
         java.include 'com/codeforgelabs/docgrid/worker/**'
+        java.include 'com/codeforgelabs/docgrid/processing/OcrPdfProcessor.java', 'com/codeforgelabs/docgrid/processing/OcrChildMain.java'
         java.include 'com/codeforgelabs/docgrid/processing/DocumentProcessor.java', 'com/codeforgelabs/docgrid/processing/PdfTextProcessor.java', 'com/codeforgelabs/docgrid/processing/ExtractionCapacity.java', 'com/codeforgelabs/docgrid/processing/ProcessingFailure.java'
         java.include 'com/codeforgelabs/docgrid/document/application/Extraction.java', 'com/codeforgelabs/docgrid/document/application/ReservedDocumentExtraction.java', 'com/codeforgelabs/docgrid/document/application/OriginalExtraction.java'
         java.include 'com/codeforgelabs/docgrid/job/application/JobClaim.java', 'com/codeforgelabs/docgrid/job/application/RemoteClaim.java', 'com/codeforgelabs/docgrid/job/application/JobCoordinationPort.java', 'com/codeforgelabs/docgrid/job/application/JobExecutionWorker.java', 'com/codeforgelabs/docgrid/job/application/JobLeaseHeartbeat.java'
