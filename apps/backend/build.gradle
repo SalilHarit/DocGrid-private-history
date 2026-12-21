@@ -95,3 +95,9 @@ tasks.register('workerDistribution', Sync) {
         if (!forbidden.empty) throw new GradleException("Forbidden worker dependencies: ${forbidden}")
     }
 }
+
+// T07: exercise the actual packaged independent worker from integration tests.
+tasks.named('test') {
+    dependsOn tasks.named('workerDistribution')
+    systemProperty 'docgrid.test.workerDist', layout.buildDirectory.dir('independent-worker').get().asFile.absolutePath
+}
