@@ -33,7 +33,11 @@ class DevSecurityConfiguration {
             @Value("${spring.security.user.name:user}") String username,
             @Value("${spring.security.user.password}") String password,
             @Value("${DOCGRID_DEV_SECOND_USER:}") String secondUser,
-            @Value("${DOCGRID_DEV_SECOND_PASSWORD:}") String secondPassword) {
+            @Value("${DOCGRID_DEV_SECOND_PASSWORD:}") String secondPassword,
+            @Value("${DOCGRID_WORKER_USER:}") String worker,
+            @Value("${DOCGRID_WORKER_PASSWORD:}") String workerPassword,
+            @Value("${DOCGRID_WORKER_SECOND_USER:}") String secondWorker,
+            @Value("${DOCGRID_WORKER_SECOND_PASSWORD:}") String secondWorkerPassword) {
         if (username.isBlank() || password.isBlank()) {
             throw new IllegalArgumentException("The primary dev user requires a username and password");
         }
@@ -46,6 +50,24 @@ class DevSecurityConfiguration {
             }
             users.createUser(User.withUsername(secondUser).password(encoder.encode(secondPassword)).roles("USER").build());
         }
+        if (!worker.isEmpty() || !workerPassword.isEmpty()) {
+            if (!worker.matches("[a-zA-Z0-9_-]{1,64}") || workerPassword.length() < 32
+                    || users.userExists(worker) || workerPassword.equals(password)
+                    || workerPassword.equals(secondPassword)) {
+                throw new IllegalArgumentException("Distinct worker credentials required");
+            }
+            users.createUser(User.withUsername(worker).password(encoder.encode(workerPassword)).roles("WORKER").build());
+        }
+        if (!secondWorker.isEmpty() || !secondWorkerPassword.isEmpty()) {
+            if (worker.isEmpty() || !secondWorker.matches("[a-zA-Z0-9_-]{1,64}")
+                    || secondWorkerPassword.length() < 32 || users.userExists(secondWorker)
+                    || secondWorkerPassword.equals(password) || secondWorkerPassword.equals(secondPassword)
+                    || secondWorkerPassword.equals(workerPassword)) {
+                throw new IllegalArgumentException("Distinct second worker credentials required");
+            }
+            users.createUser(User.withUsername(secondWorker)
+                    .password(encoder.encode(secondWorkerPassword)).roles("WORKER").build());
+        }
         return users;
     }
 
@@ -53,7 +75,9 @@ class DevSecurityConfiguration {
     SecurityFilterChain devSecurity(HttpSecurity http, JsonMapper json) throws Exception {
         http.authorizeHttpRequests(requests -> requests
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
-                .anyRequest().authenticated());
+                .requestMatchers("/internal/v1/jobs/**").hasRole("WORKER")
+                .anyRequest().hasRole("USER"));
+        http.csrf(csrf -> csrf.ignoringRequestMatchers("/internal/v1/jobs/**"));
         http.httpBasic(basic -> basic.authenticationEntryPoint((request, response, failure) ->
                 writeProblem(response, json, HttpStatus.UNAUTHORIZED)));
         http.exceptionHandling(errors -> errors
