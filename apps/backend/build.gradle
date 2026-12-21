@@ -55,3 +55,42 @@ tasks.named('test') {
     inputs.file(crashTestJar)
     systemProperty 'docgrid.test.bootJar', crashTestJar.get().asFile.absolutePath
 }
+
+
+// Independent worker: compile only the shared execution/protocol/storage classes.
+sourceSets {
+    worker {
+        java.srcDirs = ['src/main/java', 'src/worker/java']
+        java.include 'com/codeforgelabs/docgrid/worker/**'
+        java.include 'com/codeforgelabs/docgrid/processing/DocumentProcessor.java', 'com/codeforgelabs/docgrid/processing/PdfTextProcessor.java', 'com/codeforgelabs/docgrid/processing/ExtractionCapacity.java', 'com/codeforgelabs/docgrid/processing/ProcessingFailure.java'
+        java.include 'com/codeforgelabs/docgrid/document/application/Extraction.java', 'com/codeforgelabs/docgrid/document/application/ReservedDocumentExtraction.java', 'com/codeforgelabs/docgrid/document/application/OriginalExtraction.java'
+        java.include 'com/codeforgelabs/docgrid/job/application/JobClaim.java', 'com/codeforgelabs/docgrid/job/application/RemoteClaim.java', 'com/codeforgelabs/docgrid/job/application/JobCoordinationPort.java', 'com/codeforgelabs/docgrid/job/application/JobExecutionWorker.java', 'com/codeforgelabs/docgrid/job/application/JobLeaseHeartbeat.java'
+        java.include 'com/codeforgelabs/docgrid/job/infrastructure/HttpJobCoordinationClient.java'
+        java.include 'com/codeforgelabs/docgrid/storage/OriginalContent.java', 'com/codeforgelabs/docgrid/storage/OriginalDocumentReader.java', 'com/codeforgelabs/docgrid/storage/JobResultStorage.java', 'com/codeforgelabs/docgrid/storage/PublishedResult.java', 'com/codeforgelabs/docgrid/storage/ResultContent.java'
+        java.include 'com/codeforgelabs/docgrid/storage/s3/S3ClientFactory.java', 'com/codeforgelabs/docgrid/storage/s3/S3StorageProperties.java', 'com/codeforgelabs/docgrid/storage/s3/S3OriginalDocumentReader.java', 'com/codeforgelabs/docgrid/storage/s3/S3JobResultStorage.java'
+    }
+}
+dependencies {
+    workerImplementation platform('software.amazon.awssdk:bom:2.61.4')
+    workerImplementation('software.amazon.awssdk:s3') { exclude group: 'software.amazon.awssdk', module: 'netty-nio-client' }
+    workerImplementation 'software.amazon.awssdk:apache5-client'
+    workerImplementation 'org.apache.pdfbox:pdfbox:3.0.8'
+    workerImplementation 'tools.jackson.core:jackson-databind'
+    workerImplementation 'org.springframework:spring-context'
+    workerImplementation 'org.springframework:spring-tx'
+    workerImplementation 'jakarta.annotation:jakarta.annotation-api'
+    workerImplementation 'org.slf4j:slf4j-api'
+    workerRuntimeOnly 'ch.qos.logback:logback-classic'
+}
+tasks.register('workerDistribution', Sync) {
+    dependsOn tasks.named('workerClasses')
+    into layout.buildDirectory.dir('independent-worker')
+    from(sourceSets.worker.output) { into 'classes' }
+    from(configurations.workerRuntimeClasspath) { into 'lib' }
+    doFirst {
+        def forbidden = configurations.workerRuntimeClasspath.resolvedConfiguration.resolvedArtifacts.findAll {
+            it.name.toLowerCase() =~ /postgresql|hibernate|hikaricp|flyway|spring-jdbc|tomcat|spring-boot/
+        }
+        if (!forbidden.empty) throw new GradleException("Forbidden worker dependencies: ${forbidden}")
+    }
+}
