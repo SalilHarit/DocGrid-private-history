@@ -34,8 +34,8 @@ import org.springframework.web.server.ResponseStatusException;
 import com.codeforgelabs.docgrid.document.persistence.UploadAttemptRepository;
 import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
 import com.codeforgelabs.docgrid.storage.ObjectFileLock;
-import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
-import com.codeforgelabs.docgrid.storage.LocalUploadStorage.StagedUpload;
+import com.codeforgelabs.docgrid.storage.UploadStagingStorage;
+import com.codeforgelabs.docgrid.storage.StagedUpload;
 
 @Service
 @Profile("dev")
@@ -48,13 +48,13 @@ public class DocumentUploadService {
     private final UploadRecoveryCoordinator recovery;
     private final ObjectFileLock objectFileLock;
     private final TransactionTemplate promotionTransaction;
-    private final LocalUploadStorage storage;
+    private final UploadStagingStorage storage;
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final Semaphore pdfValidationSlots = new Semaphore(2);
 
     public DocumentUploadService(
-            LocalUploadStorage storage,
+            UploadStagingStorage storage,
             UploadAttemptRepository attempts,
             UploadRecoveryCoordinator recovery,
             ObjectFileLock objectFileLock,
@@ -125,7 +125,7 @@ public class DocumentUploadService {
             throw unavailable();
         }
 
-        StagedUpload prepared;
+        PreparedUpload prepared;
         String key;
 
         try (var ignored = objectFileLock.acquire(objectId)) {
@@ -152,7 +152,7 @@ public class DocumentUploadService {
                 key = promoteWithClaim(
                         staged, attemptId, objectId, expectedKey);
 
-                prepared = staged;
+                prepared = new PreparedUpload(staged.size(), staged.digest().clone());
             }
 
         } catch (UploadClaimLost failure) {
@@ -267,7 +267,7 @@ public class DocumentUploadService {
         }
     }
 
-    private DocumentMetadata writeMetadata(StagedUpload staged, UUID attemptId, UUID objectId, String storageKey, String title,
+    private DocumentMetadata writeMetadata(PreparedUpload prepared, UUID attemptId, UUID objectId, String storageKey, String title,
             LocalDocumentOwner owner) {
         UUID documentId = UUID.randomUUID();
         UUID versionId = UUID.randomUUID();
@@ -280,7 +280,7 @@ public class DocumentUploadService {
                         throw new UploadClaimLost("Upload attempt is no longer publishable");
                     }
                     acquireDuplicateClassificationLock(
-                            owner.workspaceId(), staged.digest());
+                            owner.workspaceId(), prepared.digest());
 
                     boolean duplicate = Boolean.TRUE.equals(
                             jdbc.queryForObject("""
@@ -291,11 +291,11 @@ public class DocumentUploadService {
                                         JOIN docgrid.document d ON d.id = v.document_id
                                         WHERE o.sha256 = ? AND d.workspace_id = ?
                                     )
-                                    """, Boolean.class, staged.digest(), owner.workspaceId()));
+                                    """, Boolean.class, prepared.digest(), owner.workspaceId()));
                     jdbc.update("""
                             INSERT INTO docgrid.stored_object (id, storage_key, sha256, size_bytes, created_at)
                             VALUES (?, ?, ?, ?, ?)
-                            """, objectId, storageKey, staged.digest(), staged.size(), createdAt);
+                            """, objectId, storageKey, prepared.digest(), prepared.size(), createdAt);
                     jdbc.update("""
                             INSERT INTO docgrid.document (id, workspace_id, owner_id, title, created_at)
                             VALUES (?, ?, ?, ?, ?)
@@ -305,8 +305,8 @@ public class DocumentUploadService {
                                 (id, document_id, version_no, object_id, media_type, duplicate_detected_at_upload)
                             VALUES (?, ?, 1, ?, 'application/pdf', ?)
                             """, versionId, documentId, objectId, duplicate);
-                    return new DocumentMetadata(documentId, versionId, title, HexFormat.of().formatHex(staged.digest()),
-                            staged.size(), createdAt, duplicate);
+                    return new DocumentMetadata(documentId, versionId, title, HexFormat.of().formatHex(prepared.digest()),
+                            prepared.size(), createdAt, duplicate);
                 } catch (DataAccessException failure) {
                     throw new MetadataWriteFailure(failure);
                 }
@@ -343,6 +343,9 @@ public class DocumentUploadService {
 
     private static ResponseStatusException unavailable() {
         return new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Upload could not complete");
+    }
+
+    private record PreparedUpload(long size, byte[] digest) {
     }
 
     private static final class PromotionIoFailure extends RuntimeException {

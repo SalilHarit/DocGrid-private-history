@@ -111,4 +111,13 @@ class ModuleArchitectureTests {
                             "..docgrid.job.application..")
                     .should().dependOnClassesThat()
                     .resideInAPackage("org.springframework.core.io..");
+
+    @ArchTest
+    static final ArchRule AR_12_UPLOAD_NO_LOCAL_STORAGE =
+            noClasses()
+                    .that().haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.document.application.DocumentUploadService")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalUploadStorage");
 }

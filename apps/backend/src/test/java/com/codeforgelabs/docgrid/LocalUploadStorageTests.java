@@ -120,4 +120,75 @@ class LocalUploadStorageTests {
             return count;
         }
     }
+
+    @Test
+    void stagingContractPreservesPromotedBytesAfterClose(
+            @TempDir Path root) throws Exception {
+
+        com.codeforgelabs.docgrid.storage.UploadStagingStorage storage =
+                new LocalUploadStorage(root.toString());
+
+        var objectId = java.util.UUID.randomUUID();
+
+        byte[] payload = "staging-contract-fixture".getBytes(
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        storage.prepareNewObject(objectId);
+
+        try (var staged = storage.stage(
+                new java.io.ByteArrayInputStream(payload),
+                MIB,
+                objectId)) {
+
+            assertThat(staged.size()).isEqualTo(payload.length);
+
+            assertThat(staged.digest()).isEqualTo(
+                    java.security.MessageDigest
+                            .getInstance("SHA-256")
+                            .digest(payload));
+
+            assertThat(storage.promote(staged, objectId))
+                    .isEqualTo(objectId + "/original.pdf");
+        }
+
+        assertThat(Files.readAllBytes(
+                root.resolve(objectId.toString())
+                        .resolve("original.pdf")))
+                .isEqualTo(payload);
+
+        assertThat(Files.exists(
+                root.resolve(".upload-" + objectId + ".part")))
+                .isFalse();
+    }
+
+    @Test
+    void promotionRejectsAnotherObjectsStagingHandle(
+            @TempDir Path root) throws Exception {
+
+        com.codeforgelabs.docgrid.storage.UploadStagingStorage storage =
+                new LocalUploadStorage(root.toString());
+
+        var first = java.util.UUID.randomUUID();
+        var second = java.util.UUID.randomUUID();
+
+        storage.prepareNewObject(first);
+        storage.prepareNewObject(second);
+
+        try (var staged = storage.stage(
+                new RepeatedBytes(1024), MIB, first)) {
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    storage.promote(staged, second))
+                    .isInstanceOf(IOException.class);
+
+            assertThat(Files.exists(staged.path())).isTrue();
+
+            assertThat(Files.exists(
+                    root.resolve(second.toString())))
+                    .isFalse();
+
+            assertThat(storage.promote(staged, first))
+                    .isEqualTo(first + "/original.pdf");
+        }
+    }
 }

@@ -23,7 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Component
 @Profile("dev")
-public class LocalUploadStorage implements OriginalDocumentReader {
+public class LocalUploadStorage implements OriginalDocumentReader, UploadStagingStorage {
     private static final Logger log = LoggerFactory.getLogger(LocalUploadStorage.class);
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final String ORIGINAL_NAME = "original.pdf";
@@ -35,6 +35,7 @@ public class LocalUploadStorage implements OriginalDocumentReader {
     }
 
 
+    @Override
     public void prepareNewObject(UUID objectId) throws IOException {
 
         ensureRoot();
@@ -60,6 +61,7 @@ public class LocalUploadStorage implements OriginalDocumentReader {
      * Creates staging bytes under an already-registered object identity.
      * The caller is responsible for holding the object lock.
      */
+    @Override
     public StagedUpload stage(
             InputStream input, long maxBytes, UUID objectId)
             throws IOException {
@@ -93,19 +95,27 @@ public class LocalUploadStorage implements OriginalDocumentReader {
                     output.write(buffer, 0, read);
                 }
             }
-            return new StagedUpload(staged, size, digest.digest());
+            return new LocalStagedUpload(staged, size, digest.digest());
         } catch (IOException | RuntimeException failure) {
             delete(staged);
             throw failure;
         }
     }
 
+    @Override
     public String promote(StagedUpload staged, UUID objectId) throws IOException {
+
+        if (!(staged instanceof LocalStagedUpload local)
+                || !stagingPath(objectId).equals(local.path())) {
+            throw new IOException(
+                    "Staging handle does not belong to the object");
+        }
+
         Path directory = root.resolve(objectId.toString());
         Files.createDirectory(directory, permissions("rwx------"));
         Path target = directory.resolve(ORIGINAL_NAME);
         try {
-            Files.move(staged.path(), target, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(local.path(), target, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException failure) {
             delete(target);
             delete(directory);
@@ -249,7 +259,7 @@ public class LocalUploadStorage implements OriginalDocumentReader {
         }
     }
 
-    public record StagedUpload(Path path, long size, byte[] digest) implements AutoCloseable {
+    private record LocalStagedUpload(Path path, long size, byte[] digest) implements StagedUpload {
         @Override
         public void close() {
             delete(path);
