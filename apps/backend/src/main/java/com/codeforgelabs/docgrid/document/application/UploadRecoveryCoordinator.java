@@ -13,7 +13,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.codeforgelabs.docgrid.document.persistence.UploadAttemptRepository;
-import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
+import com.codeforgelabs.docgrid.storage.UploadRecoveryStorage;
 import com.codeforgelabs.docgrid.storage.ObjectFileLock;
 
 @Service
@@ -25,13 +25,13 @@ public class UploadRecoveryCoordinator {
     private static final Duration RECOVERY_LEASE = Duration.ofMinutes(5);
 
     private final UploadAttemptRepository attempts;
-    private final LocalUploadStorage storage;
+    private final UploadRecoveryStorage storage;
     private final ObjectFileLock objectFileLock;
     private final TransactionTemplate transaction;
 
     public UploadRecoveryCoordinator(
             UploadAttemptRepository attempts,
-            LocalUploadStorage storage,
+            UploadRecoveryStorage storage,
             ObjectFileLock objectFileLock,
             PlatformTransactionManager transactionManager) {
         this.attempts = attempts;

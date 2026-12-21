@@ -120,4 +120,12 @@ class ModuleArchitectureTests {
                     .should().dependOnClassesThat()
                     .haveFullyQualifiedName(
                             "com.codeforgelabs.docgrid.storage.LocalUploadStorage");
+
+    @ArchTest
+    static final ArchRule AR_13_APPLICATION_NO_LOCAL_UPLOAD_STORAGE =
+            noClasses()
+                    .that().resideInAPackage("..application..")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalUploadStorage");
 }

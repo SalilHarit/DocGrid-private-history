@@ -23,7 +23,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Component
 @Profile("dev")
-public class LocalUploadStorage implements OriginalDocumentReader, UploadStagingStorage {
+public class LocalUploadStorage implements OriginalDocumentReader, UploadStagingStorage, UploadRecoveryStorage {
     private static final Logger log = LoggerFactory.getLogger(LocalUploadStorage.class);
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final String ORIGINAL_NAME = "original.pdf";
@@ -128,6 +128,7 @@ public class LocalUploadStorage implements OriginalDocumentReader, UploadStaging
      * Reclaims only the deterministic staging path for a validated claim.
      * The caller must hold the object lock and active recovery claim.
      */
+    @Override
     public void deleteStagedForRecovery(UUID objectId)
             throws IOException {
 
@@ -180,6 +181,7 @@ public class LocalUploadStorage implements OriginalDocumentReader, UploadStaging
      * The caller must hold the object file lock and a validated DB row lock.
      * Unlike discardOriginal, deletion failures propagate to the caller.
      */
+    @Override
     public void deleteOriginalForRecovery(UUID objectId) throws IOException {
         Path directory = root.resolve(objectId.toString());
         validateDirectories(directory);

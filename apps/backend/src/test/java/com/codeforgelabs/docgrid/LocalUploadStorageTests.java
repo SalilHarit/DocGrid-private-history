@@ -191,4 +191,54 @@ class LocalUploadStorageTests {
                     .isEqualTo(first + "/original.pdf");
         }
     }
+
+    @Test
+    void recoveryContractIsIdempotentAndObjectScoped(
+            @TempDir Path root) throws Exception {
+
+        com.codeforgelabs.docgrid.storage.UploadRecoveryStorage recovery =
+                new LocalUploadStorage(root.toString());
+
+        var target = java.util.UUID.randomUUID();
+        var unrelated = java.util.UUID.randomUUID();
+
+        Path targetStage =
+                root.resolve(".upload-" + target + ".part");
+
+        Path unrelatedStage =
+                root.resolve(".upload-" + unrelated + ".part");
+
+        Path targetOriginal = Files.createDirectory(
+                root.resolve(target.toString()))
+                .resolve("original.pdf");
+
+        Path unrelatedOriginal = Files.createDirectory(
+                root.resolve(unrelated.toString()))
+                .resolve("original.pdf");
+
+        Files.writeString(targetStage, "target-stage");
+        Files.writeString(targetOriginal, "target-original");
+
+        Files.writeString(unrelatedStage, "unrelated-stage");
+        Files.writeString(unrelatedOriginal, "unrelated-original");
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+
+            recovery.deleteStagedForRecovery(target);
+            recovery.deleteOriginalForRecovery(target);
+
+            assertThat(Files.exists(targetStage)).isFalse();
+            assertThat(Files.exists(targetOriginal)).isFalse();
+
+            assertThat(Files.exists(
+                    root.resolve(target.toString())))
+                    .isFalse();
+
+            assertThat(Files.readString(unrelatedStage))
+                    .isEqualTo("unrelated-stage");
+
+            assertThat(Files.readString(unrelatedOriginal))
+                    .isEqualTo("unrelated-original");
+        }
+    }
 }
