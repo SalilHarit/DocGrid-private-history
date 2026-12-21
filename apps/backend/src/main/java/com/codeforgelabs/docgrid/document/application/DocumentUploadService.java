@@ -211,7 +211,7 @@ public class DocumentUploadService {
                 String key;
 
                 try {
-                    key = storage.promote(staged, objectId);
+                    key = storage.promote(staged, objectId, attemptId);
                 } catch (IOException failure) {
                     throw new PromotionIoFailure(failure);
                 }

@@ -17,12 +17,14 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
 @Profile("dev")
+@ConditionalOnProperty(name = "docgrid.storage.provider", havingValue = "local", matchIfMissing = true)
 public class LocalUploadStorage implements OriginalDocumentReader, UploadStagingStorage, UploadRecoveryStorage {
     private static final Logger log = LoggerFactory.getLogger(LocalUploadStorage.class);
     private static final int BUFFER_SIZE = 64 * 1024;
@@ -100,6 +102,25 @@ public class LocalUploadStorage implements OriginalDocumentReader, UploadStaging
             delete(staged);
             throw failure;
         }
+    }
+
+    /**
+     * Check that a remote adapter is consuming our actual scratch handle, not
+     * an arbitrary caller-supplied path. The caller holds the object lock.
+     */
+    public void validateStagedUpload(StagedUpload staged, UUID objectId) throws IOException {
+        if (!(staged instanceof LocalStagedUpload local)
+                || !stagingPath(objectId).equals(local.path())) {
+            throw new IOException("Staging handle does not belong to the object");
+        }
+        validateOriginal(local.path(), local.size());
+    }
+
+    @Override
+    public String promote(StagedUpload staged, UUID objectId, UUID attemptId)
+            throws IOException {
+        java.util.Objects.requireNonNull(attemptId);
+        return promote(staged, objectId);
     }
 
     @Override
@@ -181,6 +202,13 @@ public class LocalUploadStorage implements OriginalDocumentReader, UploadStaging
      * The caller must hold the object file lock and a validated DB row lock.
      * Unlike discardOriginal, deletion failures propagate to the caller.
      */
+    @Override
+    public void deleteOriginalForRecovery(UUID objectId, UUID attemptId)
+            throws IOException {
+        java.util.Objects.requireNonNull(attemptId);
+        deleteOriginalForRecovery(objectId);
+    }
+
     @Override
     public void deleteOriginalForRecovery(UUID objectId) throws IOException {
         Path directory = root.resolve(objectId.toString());

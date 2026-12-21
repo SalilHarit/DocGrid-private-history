@@ -25,4 +25,11 @@ public interface UploadStagingStorage {
     String promote(
             StagedUpload staged,
             UUID objectId) throws IOException;
+
+    /** Attempt-aware promotion; local storage retains its existing lock semantics. */
+    default String promote(StagedUpload staged, UUID objectId, UUID attemptId)
+            throws IOException {
+        java.util.Objects.requireNonNull(attemptId);
+        return promote(staged, objectId);
+    }
 }

@@ -21,4 +21,11 @@ public interface UploadRecoveryStorage {
 
     void deleteOriginalForRecovery(UUID objectId)
             throws IOException;
+
+    /** Remote providers must verify that the artifact belongs to this attempt. */
+    default void deleteOriginalForRecovery(UUID objectId, UUID attemptId)
+            throws IOException {
+        java.util.Objects.requireNonNull(attemptId);
+        deleteOriginalForRecovery(objectId);
+    }
 }
