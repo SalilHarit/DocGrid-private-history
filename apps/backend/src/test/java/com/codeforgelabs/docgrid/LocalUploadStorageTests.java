@@ -120,4 +120,125 @@ class LocalUploadStorageTests {
             return count;
         }
     }
+
+    @Test
+    void stagingContractPreservesPromotedBytesAfterClose(
+            @TempDir Path root) throws Exception {
+
+        com.codeforgelabs.docgrid.storage.UploadStagingStorage storage =
+                new LocalUploadStorage(root.toString());
+
+        var objectId = java.util.UUID.randomUUID();
+
+        byte[] payload = "staging-contract-fixture".getBytes(
+                java.nio.charset.StandardCharsets.UTF_8);
+
+        storage.prepareNewObject(objectId);
+
+        try (var staged = storage.stage(
+                new java.io.ByteArrayInputStream(payload),
+                MIB,
+                objectId)) {
+
+            assertThat(staged.size()).isEqualTo(payload.length);
+
+            assertThat(staged.digest()).isEqualTo(
+                    java.security.MessageDigest
+                            .getInstance("SHA-256")
+                            .digest(payload));
+
+            assertThat(storage.promote(staged, objectId))
+                    .isEqualTo(objectId + "/original.pdf");
+        }
+
+        assertThat(Files.readAllBytes(
+                root.resolve(objectId.toString())
+                        .resolve("original.pdf")))
+                .isEqualTo(payload);
+
+        assertThat(Files.exists(
+                root.resolve(".upload-" + objectId + ".part")))
+                .isFalse();
+    }
+
+    @Test
+    void promotionRejectsAnotherObjectsStagingHandle(
+            @TempDir Path root) throws Exception {
+
+        com.codeforgelabs.docgrid.storage.UploadStagingStorage storage =
+                new LocalUploadStorage(root.toString());
+
+        var first = java.util.UUID.randomUUID();
+        var second = java.util.UUID.randomUUID();
+
+        storage.prepareNewObject(first);
+        storage.prepareNewObject(second);
+
+        try (var staged = storage.stage(
+                new RepeatedBytes(1024), MIB, first)) {
+
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    storage.promote(staged, second))
+                    .isInstanceOf(IOException.class);
+
+            assertThat(Files.exists(staged.path())).isTrue();
+
+            assertThat(Files.exists(
+                    root.resolve(second.toString())))
+                    .isFalse();
+
+            assertThat(storage.promote(staged, first))
+                    .isEqualTo(first + "/original.pdf");
+        }
+    }
+
+    @Test
+    void recoveryContractIsIdempotentAndObjectScoped(
+            @TempDir Path root) throws Exception {
+
+        com.codeforgelabs.docgrid.storage.UploadRecoveryStorage recovery =
+                new LocalUploadStorage(root.toString());
+
+        var target = java.util.UUID.randomUUID();
+        var unrelated = java.util.UUID.randomUUID();
+
+        Path targetStage =
+                root.resolve(".upload-" + target + ".part");
+
+        Path unrelatedStage =
+                root.resolve(".upload-" + unrelated + ".part");
+
+        Path targetOriginal = Files.createDirectory(
+                root.resolve(target.toString()))
+                .resolve("original.pdf");
+
+        Path unrelatedOriginal = Files.createDirectory(
+                root.resolve(unrelated.toString()))
+                .resolve("original.pdf");
+
+        Files.writeString(targetStage, "target-stage");
+        Files.writeString(targetOriginal, "target-original");
+
+        Files.writeString(unrelatedStage, "unrelated-stage");
+        Files.writeString(unrelatedOriginal, "unrelated-original");
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+
+            recovery.deleteStagedForRecovery(target);
+            recovery.deleteOriginalForRecovery(target);
+
+            assertThat(Files.exists(targetStage)).isFalse();
+            assertThat(Files.exists(targetOriginal)).isFalse();
+
+            assertThat(Files.exists(
+                    root.resolve(target.toString())))
+                    .isFalse();
+
+            assertThat(Files.readString(unrelatedStage))
+                    .isEqualTo("unrelated-stage");
+
+            assertThat(Files.readString(unrelatedOriginal))
+                    .isEqualTo("unrelated-original");
+        }
+    }
 }

@@ -1,0 +1,25 @@
+{
+    "Version":  "2012-10-17",
+    "Statement":  [
+                      {
+                          "Effect":  "Allow",
+                          "Resource":  [
+                                           "arn:aws:s3:::docgrid-originals/*",
+                                           "arn:aws:s3:::docgrid-results/*"
+                                       ],
+                          "Action":  [
+                                         "s3:DeleteObject"
+                                     ]
+                      },
+                      {
+                          "Effect":  "Allow",
+                          "Resource":  [
+                                           "arn:aws:s3:::docgrid-originals",
+                                           "arn:aws:s3:::docgrid-results"
+                                       ],
+                          "Action":  [
+                                         "s3:ListBucket"
+                                     ]
+                      }
+                  ]
+}

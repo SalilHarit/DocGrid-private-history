@@ -21,7 +21,7 @@ import org.springframework.stereotype.Service;
 
 @Service
 @Profile("dev")
-public class DocumentExtractionService {
+public class DocumentExtractionService implements ReservedDocumentExtraction {
 
     private static final Logger log =
             LoggerFactory.getLogger(DocumentExtractionService.class);
@@ -97,6 +97,7 @@ public class DocumentExtractionService {
      * Consumes a reservation acquired before claiming a durable job.
      * The caller remains responsible for closing an unused reservation.
      */
+    @Override
     public Extraction extractReservedVersion(
             UUID documentId,
             UUID versionId,
@@ -147,117 +148,9 @@ public class DocumentExtractionService {
     }
 
 
-    private Extraction extractOriginal(
-            UUID documentId,
-            DocumentReadService.Download original) {
-
-
+    private Extraction extractOriginal(UUID documentId, DocumentReadService.Download original) {
         requireNoActiveTransaction();
-
-        Path temporary = null;
-
-        try {
-
-            try {
-                temporary = Files.createTempFile(
-                        "docgrid-extraction-", ".pdf");
-            } catch (IOException failure) {
-                throw unavailable(failure);
-            }
-
-            copyOriginal(original, temporary);
-
-            var result = processor.process(temporary, limits);
-
-            return new Extraction(
-                    documentId,
-                    result.outcome(),
-                    result.text());
-
-        } catch (DocumentProcessor.PolicyExceeded failure) {
-
-            throw new ProcessingFailure(
-                    Code.PROCESSING_LIMIT_EXCEEDED,
-                    failure.getMessage(),
-                    failure);
-
-        } catch (DocumentProcessor.InvalidPdf failure) {
-
-            throw new ProcessingFailure(
-                    Code.INVALID_PDF,
-                    "Document could not be processed",
-                    failure);
-
-        } catch (FileSystemException failure) {
-
-            throw unavailable(failure);
-
-        } catch (IOException failure) {
-
-            throw new ProcessingFailure(
-                    Code.PROCESSING_IO_FAILURE,
-                    "Document could not be processed",
-                    failure);
-
-        } finally {
-
-            try {
-
-                if (temporary != null) {
-                    Files.deleteIfExists(temporary);
-                }
-
-            } catch (IOException failure) {
-
-                log.warn("Extraction temporary file cleanup failed");
-
-            }
-        }
+        return new OriginalExtraction(processor, limits).extractOriginal(documentId,
+                new OriginalExtraction.Original(original.content(), original.size(), original.sha256()));
     }
-
-    private static void copyOriginal(
-            DocumentReadService.Download original,
-            Path target) {
-
-        try (var input = original.content().getInputStream();
-             var output = Files.newOutputStream(target)) {
-
-            byte[] buffer = new byte[64 * 1024];
-            long copied = 0;
-            int read;
-
-            while ((read = input.read(buffer)) != -1) {
-
-                copied += read;
-
-                if (copied > original.size()) {
-                    throw new IOException(
-                            "Original size changed during extraction");
-                }
-
-                output.write(buffer, 0, read);
-            }
-
-            if (copied != original.size()) {
-                throw new IOException(
-                        "Original size does not match metadata");
-            }
-
-        } catch (IOException failure) {
-            throw unavailable(failure);
-        }
-    }
-
-    private static ProcessingFailure unavailable(IOException cause) {
-
-        return new ProcessingFailure(
-                Code.STORAGE_UNAVAILABLE,
-                "Document content is unavailable",
-                cause);
-    }
-
-    public record Extraction(
-            UUID documentId,
-            DocumentProcessor.Outcome outcome,
-            String text) {}
 }

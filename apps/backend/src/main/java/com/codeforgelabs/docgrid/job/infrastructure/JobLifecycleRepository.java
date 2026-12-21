@@ -1,7 +1,13 @@
 package com.codeforgelabs.docgrid.job.infrastructure;
 
+import com.codeforgelabs.docgrid.job.application.JobClaim;
+import com.codeforgelabs.docgrid.job.application.JobCoordinationPort;
+import com.codeforgelabs.docgrid.storage.PublishedResult;
+
 import java.time.OffsetDateTime;
+import java.util.HexFormat;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.context.annotation.Profile;
@@ -13,7 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Repository
 @Profile("dev")
-public class JobLifecycleRepository {
+public class JobLifecycleRepository implements JobCoordinationPort {
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transactions;
@@ -34,7 +40,14 @@ public class JobLifecycleRepository {
         transactions.setTimeout(10);
     }
 
+    @Override
     public Optional<JobClaim> claimNext(String workerId) {
+        return claimNext(workerId, Set.of(NATIVE_PROCESSOR));
+    }
+
+    @Override
+    public Optional<JobClaim> claimNext(String workerId, Set<String> processors) {
+        Set<String> supported = JobCoordinationPort.validateProcessors(processors);
 
         if (workerId == null || workerId.isBlank()) {
             throw new IllegalArgumentException("Worker ID is required");
@@ -51,6 +64,8 @@ public class JobLifecycleRepository {
                         SELECT id
                         FROM docgrid.processing_job
                         WHERE state IN ('QUEUED', 'RETRY_WAIT')
+                          AND ((? AND processor_version = 'native-pdf-v1')
+                            OR (? AND processor_version = 'ocr-pdf-v1'))
                           AND next_run_at <= clock_timestamp()
                           AND attempt_count < max_attempts
                         ORDER BY next_run_at, id
@@ -93,6 +108,8 @@ public class JobLifecycleRepository {
                             rs.getObject(
                                     "lease_until",
                                     OffsetDateTime.class)),
+                    supported.contains(NATIVE_PROCESSOR),
+                    supported.contains(OCR_PROCESSOR),
                     token);
 
             if (claims.isEmpty()) {
@@ -151,12 +168,13 @@ public class JobLifecycleRepository {
                 }));
     }
 
+    @Override
     public boolean complete(
-            UUID jobId, UUID token, String resultKey) {
+            UUID jobId, UUID token, PublishedResult result) {
 
-        if (resultKey == null || resultKey.isBlank()) {
+        if (result == null) {
             throw new IllegalArgumentException(
-                    "Result key is required");
+                    "Published result is required");
         }
 
         return Boolean.TRUE.equals(transactions.execute(status -> {
@@ -170,10 +188,17 @@ public class JobLifecycleRepository {
                 return false;
             }
 
+            if (!PublishedResult.keyFor(jobId, token).equals(result.key())) {
+                throw new IllegalArgumentException(
+                        "Published result does not belong to this attempt");
+            }
+
             int updated = jdbc.update("""
                     UPDATE docgrid.processing_job
                     SET state = 'SUCCEEDED',
                         result_key = ?,
+                        result_sha256 = ?,
+                        result_size_bytes = ?,
                         error_code = NULL,
                         lease_token = NULL,
                         lease_until = NULL,
@@ -182,7 +207,9 @@ public class JobLifecycleRepository {
                       AND state = 'RUNNING'
                       AND lease_token = ?
                       AND lease_until > clock_timestamp()
-                    """, resultKey, jobId, token);
+                    """, result.key(),
+                    HexFormat.of().parseHex(result.sha256()),
+                    result.sizeBytes(), jobId, token);
 
             if (updated == 0) {
                 return false;
@@ -514,16 +541,5 @@ public class JobLifecycleRepository {
         CONFLICT
     }
 
-    public record JobClaim(
-            UUID jobId,
-            UUID documentId,
-            UUID versionId,
-            UUID workspaceId,
-            UUID ownerId,
-            String type,
-            String processorVersion,
-            int attemptNumber,
-            UUID leaseToken,
-            OffsetDateTime leaseUntil) {
-    }
+
 }

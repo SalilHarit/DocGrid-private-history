@@ -2,7 +2,7 @@ package com.codeforgelabs.docgrid;
 
 import com.codeforgelabs.docgrid.job.application.JobLeaseHeartbeat;
 import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
+import com.codeforgelabs.docgrid.job.application.JobClaim;
 
 import java.time.Duration;
 import java.time.OffsetDateTime;

@@ -26,7 +26,6 @@ import org.springframework.web.server.ResponseStatusException;
 public class JobSubmissionService {
 
     private static final String OPERATION = "SUBMIT_JOB";
-    private static final String PROCESSOR_VERSION = "native-pdf-v1";
 
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
@@ -47,6 +46,9 @@ public class JobSubmissionService {
             String username, String key, UUID versionId, String type) {
 
         validate(key, versionId, type);
+        String processorVersion = "OCR_TEXT".equals(type)
+                ? JobCoordinationPort.OCR_PROCESSOR
+                : JobCoordinationPort.NATIVE_PROCESSOR;
 
         var owner = LocalDocumentOwner.fromUsername(username);
         byte[] hash = requestHash(versionId, type);
@@ -128,7 +130,7 @@ public class JobSubmissionService {
                         """,
                         jobId, documentId, versionId,
                         owner.workspaceId(), owner.ownerId(),
-                        type, PROCESSOR_VERSION);
+                        type, processorVersion);
 
                 jdbc.update("""
                         INSERT INTO docgrid.idempotency_record
@@ -204,7 +206,8 @@ public class JobSubmissionService {
                     "Idempotency-Key must contain 1-128 visible ASCII characters");
         }
 
-        if (versionId == null || !"EXTRACT_TEXT".equals(type)) {
+        if (versionId == null || (!"EXTRACT_TEXT".equals(type)
+                && !"OCR_TEXT".equals(type))) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Supply a versionId and supported job type");

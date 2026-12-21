@@ -54,6 +54,9 @@ public class JobScheduling implements AutoCloseable {
 
     private boolean started;
 
+    @Value("${docgrid.jobs.local-dispatch-enabled:true}")
+    private boolean localDispatchEnabled = true;
+
     public JobScheduling(
             BoundedJobExecutor executor,
             JobLifecycleRepository repository,
@@ -105,7 +108,7 @@ public class JobScheduling implements AutoCloseable {
 
             started = true;
 
-            dispatcher.scheduleWithFixedDelay(
+            if (localDispatchEnabled) dispatcher.scheduleWithFixedDelay(
                     this::dispatchSafely,
                     0,
                     dispatchIntervalMillis,
@@ -127,6 +130,7 @@ public class JobScheduling implements AutoCloseable {
 
         requireNoTransaction();
 
+        if (!localDispatchEnabled) return 0;
         int submitted = 0;
 
         // Bound the amount of work performed by one polling cycle.

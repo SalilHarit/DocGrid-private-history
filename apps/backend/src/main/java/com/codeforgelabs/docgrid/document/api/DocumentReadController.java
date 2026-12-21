@@ -9,6 +9,7 @@ import java.security.Principal;
 import java.util.UUID;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.io.Resource;
+import org.springframework.core.io.InputStreamResource;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -50,6 +51,6 @@ class DocumentReadController {
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.CONTENT_DISPOSITION,
                         ContentDisposition.attachment().filename("document-" + id + ".pdf").build().toString())
-                .body(original.content());
+                .body(new InputStreamResource(original.content()::openStream, "Private PDF original"));
     }
 }

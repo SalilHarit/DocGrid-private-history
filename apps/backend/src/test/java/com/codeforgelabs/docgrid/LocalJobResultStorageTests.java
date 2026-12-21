@@ -1,6 +1,6 @@
 package com.codeforgelabs.docgrid;
 
-import com.codeforgelabs.docgrid.storage.LocalJobResultStorage.ResultContent;
+import com.codeforgelabs.docgrid.storage.ResultContent;
 import com.codeforgelabs.docgrid.storage.LocalJobResultStorage;
 
 import java.io.IOException;

@@ -10,7 +10,10 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
+import com.codeforgelabs.docgrid.job.application.JobClaim;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure;
+import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
+import com.codeforgelabs.docgrid.storage.PublishedResult;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -340,6 +343,60 @@ class JobLifecycleTests {
     }
 
     @Test
+    void defaultNativeClaimNeverConsumesQueuedOcrJob() {
+        UUID nativeJob = createJob();
+        UUID ocrJob = createOcrJob(nativeJob);
+        assertThat(repository.claimNext("native-worker").orElseThrow().jobId())
+                .isEqualTo(nativeJob);
+        assertThat(repository.claimNext("native-worker")).isEmpty();
+        assertThat(jdbc.queryForObject("""
+                SELECT attempt_count FROM docgrid.processing_job WHERE id = ?
+                """, Integer.class, ocrJob)).isZero();
+        assertThat(repository.claimNext("ocr-worker", java.util.Set.of("ocr-pdf-v1"))
+                .orElseThrow().jobId()).isEqualTo(ocrJob);
+    }
+
+    @Test
+    void explicitOcrOnlyClaimSkipsNativeJob() {
+        UUID nativeJob = createJob();
+        UUID ocrJob = createOcrJob(nativeJob);
+        assertThat(repository.claimNext("ocr-only", java.util.Set.of("ocr-pdf-v1"))
+                .orElseThrow().jobId()).isEqualTo(ocrJob);
+        assertThat(repository.claimNext("ocr-only", java.util.Set.of("ocr-pdf-v1")))
+                .isEmpty();
+        assertThat(repository.claimNext("dual", java.util.Set.of("native-pdf-v1", "ocr-pdf-v1"))
+                .orElseThrow().jobId()).isEqualTo(nativeJob);
+    }
+
+    @Test
+    void rejectsUnknownProcessorCapabilitiesBeforeClaiming() {
+        UUID job = createJob();
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> repository.claimNext("invalid", java.util.Set.of("unknown")))
+                .isInstanceOf(org.springframework.dao.InvalidDataAccessApiUsageException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported processor capabilities");
+        org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> repository.claimNext("invalid", java.util.Set.of()))
+                .isInstanceOf(org.springframework.dao.InvalidDataAccessApiUsageException.class)
+                .hasCauseInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Unsupported processor capabilities");
+        assertThat(repository.claimNext("native-worker").orElseThrow().jobId())
+                .isEqualTo(job);
+    }
+
+    private UUID createOcrJob(UUID nativeJob) {
+        UUID id = UUID.randomUUID();
+        assertThat(jdbc.update("""
+                INSERT INTO docgrid.processing_job
+                    (id, document_id, version_id, workspace_id, owner_id, type, processor_version)
+                SELECT ?, document_id, version_id, workspace_id, owner_id, 'OCR_TEXT', 'ocr-pdf-v1'
+                FROM docgrid.processing_job WHERE id = ?
+                """, id, nativeJob)).isEqualTo(1);
+        return id;
+    }
+
+    @Test
     void emptyQueueReturnsNoClaim() {
         assertThat(repository.claimNext("idle-worker"))
                 .isEmpty();
@@ -352,7 +409,7 @@ class JobLifecycleTests {
         String key = resultKey(claim);
 
         assertThat(repository.complete(
-                claim.jobId(), claim.leaseToken(), key))
+                claim.jobId(), claim.leaseToken(), descriptorFor(claim)))
                 .isTrue();
 
         assertState(claim.jobId(), "SUCCEEDED");
@@ -366,9 +423,53 @@ class JobLifecycleTests {
                 """, String.class, claim.jobId()))
                 .isEqualTo(key);
 
+        assertThat(jdbc.queryForObject("""
+                SELECT encode(result_sha256, 'hex')
+                FROM docgrid.processing_job WHERE id = ?
+                """, String.class, claim.jobId()))
+                .isEqualTo(descriptorFor(claim).sha256());
+        assertThat(jdbc.queryForObject("""
+                SELECT result_size_bytes
+                FROM docgrid.processing_job WHERE id = ?
+                """, Long.class, claim.jobId()))
+                .isEqualTo(descriptorFor(claim).sizeBytes());
+        assertThat(jdbc.queryForObject("""
+                SELECT result_integrity_version
+                FROM docgrid.processing_job WHERE id = ?
+                """, Integer.class, claim.jobId())).isEqualTo(1);
+
         assertThat(repository.complete(
-                claim.jobId(), claim.leaseToken(), key))
+                claim.jobId(), claim.leaseToken(), descriptorFor(claim)))
                 .isFalse();
+    }
+
+    @Test
+    void rejectsDescriptorForAnotherAttemptWithoutChangingState() {
+        var claim = newClaim();
+        for (String foreignKey : java.util.List.of(
+                PublishedResult.keyFor(UUID.randomUUID(), claim.leaseToken()),
+                PublishedResult.keyFor(claim.jobId(), UUID.randomUUID()))) {
+            var foreign = new PublishedResult(foreignKey, 100, "a".repeat(64));
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                    repository.complete(claim.jobId(), claim.leaseToken(), foreign))
+                    .isInstanceOfAny(IllegalArgumentException.class,
+                            org.springframework.dao.InvalidDataAccessApiUsageException.class)
+                    .hasMessageContaining("Published result does not belong to this attempt");
+        }
+
+        assertState(claim.jobId(), "RUNNING");
+        assertOutcome(claim, "RUNNING");
+        assertThat(jdbc.queryForObject("""
+                SELECT result_key IS NULL
+                    AND result_sha256 IS NULL
+                    AND result_size_bytes IS NULL
+                    AND lease_token = ?
+                FROM docgrid.processing_job WHERE id = ?
+                """, Boolean.class, claim.leaseToken(), claim.jobId())).isTrue();
+
+        assertThat(repository.complete(
+                claim.jobId(), claim.leaseToken(), descriptorFor(claim))).isTrue();
+        assertOutcome(claim, "SUCCEEDED");
     }
 
     @Test
@@ -379,7 +480,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 claim.jobId(),
                 UUID.randomUUID(),
-                resultKey(claim))).isFalse();
+                descriptorFor(claim))).isFalse();
 
         assertState(claim.jobId(), "RUNNING");
         assertOutcome(claim, "RUNNING");
@@ -394,7 +495,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 claim.jobId(),
                 claim.leaseToken(),
-                resultKey(claim))).isFalse();
+                descriptorFor(claim))).isFalse();
 
         assertState(claim.jobId(), "RUNNING");
         assertOutcome(claim, "RUNNING");
@@ -523,7 +624,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 claim.jobId(),
                 claim.leaseToken(),
-                resultKey(claim))).isFalse();
+                descriptorFor(claim))).isFalse();
 
         assertThat(repository.heartbeat(
                 claim.jobId(),
@@ -634,7 +735,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 first.jobId(),
                 first.leaseToken(),
-                resultKey(first))).isFalse();
+                descriptorFor(first))).isFalse();
 
         assertThat(repository.fail(
                 first.jobId(),
@@ -645,7 +746,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 second.jobId(),
                 second.leaseToken(),
-                resultKey(second))).isTrue();
+                descriptorFor(second))).isTrue();
 
         assertOutcome(first, "EXPIRED");
         assertOutcome(second, "SUCCEEDED");
@@ -675,7 +776,7 @@ class JobLifecycleTests {
                 return repository.complete(
                         claim.jobId(),
                         claim.leaseToken(),
-                        resultKey(claim));
+                        descriptorFor(claim));
             });
 
             var cancellation = executor.submit(() -> {
@@ -732,7 +833,7 @@ class JobLifecycleTests {
                 () -> repository.complete(
                         claim.jobId(),
                         claim.leaseToken(),
-                        resultKey(claim)))
+                        descriptorFor(claim)))
                 .isInstanceOf(
                         org.springframework.dao
                                 .InvalidDataAccessApiUsageException.class)
@@ -744,6 +845,8 @@ class JobLifecycleTests {
 
         assertThat(jdbc.queryForObject("""
                 SELECT result_key IS NULL
+                   AND result_sha256 IS NULL
+                   AND result_size_bytes IS NULL
                    AND lease_token = ?
                 FROM docgrid.processing_job
                 WHERE id = ?
@@ -784,7 +887,32 @@ class JobLifecycleTests {
                                 claim.jobId(),
                                 claim.leaseToken()));
 
-                Thread.sleep(1500);
+                // The lease uses PostgreSQL's clock, which can diverge from JVM elapsed time.
+                try (var check = connection.prepareStatement("""
+                        SELECT lease_until <= clock_timestamp() AND EXISTS (
+                            SELECT 1 FROM pg_locks
+                            WHERE NOT granted
+                              AND pg_backend_pid() = ANY(pg_blocking_pids(pid))
+                        )
+                        FROM docgrid.processing_job WHERE id = ?
+                        """)) {
+                    check.setObject(1, claim.jobId());
+                    // Stay below the heartbeat's three-second lock timeout.
+                    long start = System.nanoTime();
+                    while (true) {
+                        try (var rows = check.executeQuery()) {
+                            assertThat(rows.next()).isTrue();
+                            if (rows.getBoolean(1)) {
+                                break;
+                            }
+                        }
+                        if (System.nanoTime() - start >= TimeUnit.MILLISECONDS.toNanos(2750)) {
+                            throw new AssertionError(
+                                    "Expected a blocked heartbeat and an expired lease before commit");
+                        }
+                        Thread.sleep(20);
+                    }
+                }
 
                 connection.commit();
 
@@ -803,6 +931,41 @@ class JobLifecycleTests {
         assertState(claim.jobId(), "RETRY_WAIT");
     }
 
+    @Test
+    void rejectsStalePermanentIntegrityFailureAfterReassignment() {
+        var first = newClaim();
+        expire(first);
+        assertThat(repository.recoverExpired()).isTrue();
+        assertState(first.jobId(), "RETRY_WAIT");
+        assertOutcome(first, "EXPIRED");
+        makeEligible(first.jobId());
+        var second = repository.claimNext("integrity-replacement-worker").orElseThrow();
+        assertThat(second.jobId()).isEqualTo(first.jobId());
+        assertThat(second.attemptNumber()).isEqualTo(2);
+        assertThat(second.leaseToken()).isNotEqualTo(first.leaseToken());
+        var before = jdbc.queryForMap("SELECT * FROM docgrid.processing_job WHERE id = ?", first.jobId());
+        assertThat(repository.fail(first.jobId(), first.leaseToken(),
+                Code.CONTENT_INTEGRITY_FAILURE.name(), false)).isFalse();
+        assertThat(jdbc.queryForMap("SELECT * FROM docgrid.processing_job WHERE id = ?", first.jobId()))
+                .isEqualTo(before);
+        assertState(second.jobId(), "RUNNING");
+        assertOutcome(first, "EXPIRED");
+        assertOutcome(second, "RUNNING");
+        assertThat(repository.fail(second.jobId(), second.leaseToken(),
+                Code.CONTENT_INTEGRITY_FAILURE.name(), false)).isTrue();
+        assertState(second.jobId(), "FAILED");
+        assertOutcome(first, "EXPIRED");
+        assertOutcome(second, "FAILED");
+        assertLeaseCleared(second.jobId());
+        assertThat(jdbc.queryForObject("""
+                SELECT error_code FROM docgrid.processing_job WHERE id = ?
+                """, String.class, second.jobId())).isEqualTo(Code.CONTENT_INTEGRITY_FAILURE.name());
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM docgrid.job_attempt WHERE job_id = ?
+                """, Long.class, second.jobId())).isEqualTo(2L);
+        assertThat(repository.claimNext("unexpected-retry")).isEmpty();
+    }
+
     private JobClaim newClaim() {
 
         UUID job = createJob();
@@ -816,8 +979,11 @@ class JobLifecycleTests {
     }
 
     private String resultKey(JobClaim claim) {
-        return claim.jobId() + "/"
-                + claim.leaseToken() + "/result.txt";
+        return PublishedResult.keyFor(claim.jobId(), claim.leaseToken());
+    }
+
+    private PublishedResult descriptorFor(JobClaim claim) {
+        return new PublishedResult(resultKey(claim), 100, "a".repeat(64));
     }
 
     private String cancelClaim(JobClaim claim) {
@@ -963,7 +1129,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 claim.jobId(),
                 claim.leaseToken(),
-                key)).isTrue();
+                descriptorFor(claim))).isTrue();
 
         assertThat(cancelClaim(claim))
                 .isEqualTo("CONFLICT");
@@ -1095,12 +1261,13 @@ class JobLifecycleTests {
 
         var fixture = createVersionFixture();
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         fixture.first(),
                         fixture.workspace(),
-                        UUID.randomUUID()), 404);
+                        UUID.randomUUID()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1109,12 +1276,13 @@ class JobLifecycleTests {
 
         var fixture = createVersionFixture();
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         fixture.first(),
                         UUID.randomUUID(),
-                        fixture.owner()), 404);
+                        fixture.owner()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1140,12 +1308,13 @@ class JobLifecycleTests {
                 1,
                 "UNRELATED CONTENT");
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         anotherVersion,
                         fixture.workspace(),
-                        fixture.owner()), 404);
+                        fixture.owner()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1154,12 +1323,13 @@ class JobLifecycleTests {
 
         var fixture = createVersionFixture();
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         UUID.randomUUID(),
                         fixture.workspace(),
-                        fixture.owner()), 404);
+                        fixture.owner()),
+                Code.VERSION_NOT_FOUND);
     }
 
     @Test
@@ -1179,12 +1349,13 @@ class JobLifecycleTests {
                     .resolve(object.toString())
                     .resolve("original.pdf"));
 
-        expectVersionStatus(() ->
+        expectVersionFailure(() ->
                 extractionService.extractVersion(
                         fixture.document(),
                         fixture.first(),
                         fixture.workspace(),
-                        fixture.owner()), 503);
+                        fixture.owner()),
+                Code.STORAGE_UNAVAILABLE);
     }
 
     @Test
@@ -1334,16 +1505,15 @@ class JobLifecycleTests {
         return version;
     }
 
-    private static void expectVersionStatus(
-            Runnable action, int expected) {
+    private static void expectVersionFailure(
+            Runnable action, Code expected) {
 
         org.assertj.core.api.Assertions
                 .assertThatThrownBy(action::run)
                 .isInstanceOfSatisfying(
-                        org.springframework.web.server
-                                .ResponseStatusException.class,
+                        ProcessingFailure.class,
                         failure -> assertThat(
-                                failure.getStatusCode().value())
+                                failure.code())
                                 .isEqualTo(expected));
     }
 
@@ -1426,7 +1596,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 claim.jobId(),
                 claim.leaseToken(),
-                resultKey(claim))).isTrue();
+                descriptorFor(claim))).isTrue();
 
         assertJobTimestampPreserved(claim.jobId());
 
@@ -1450,7 +1620,7 @@ class JobLifecycleTests {
         assertThat(repository.complete(
                 claim.jobId(),
                 claim.leaseToken(),
-                resultKey(claim))).isTrue();
+                descriptorFor(claim))).isTrue();
 
         assertThat(jdbc.queryForObject("""
                 SELECT ended_at = started_at

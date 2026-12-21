@@ -8,6 +8,7 @@ import com.codeforgelabs.docgrid.job.application.JobSubmissionService;
 import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 import com.codeforgelabs.docgrid.processing.DocumentProcessor;
+import com.codeforgelabs.docgrid.storage.PublishedResult;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
@@ -292,7 +293,8 @@ class AutomaticJobExecutionTests {
                 .isEqualTo(1);
 
         assertThat(repository.complete(
-                job, expiredToken, "stale-result"))
+                job, expiredToken, new PublishedResult(
+                        PublishedResult.keyFor(job, expiredToken), 100, "a".repeat(64))))
                 .isFalse();
 
         assertResult(job, fixture, "RECOVERED CONTENT");
@@ -305,6 +307,107 @@ class AutomaticJobExecutionTests {
         System.out.println(
                 "AUTOMATIC_RECOVERY job=" + job
                 + " expired=1 succeeded=1");
+    }
+
+    @Test
+    void corruptedOriginalFailsPermanentlyWithoutPublishingResult()
+            throws Exception {
+
+        awaitIdle();
+
+        byte[] original = pdf("INTEGRITY FIXTURE", true);
+        var fixture = createDocument(original);
+
+        String storageKey = jdbc.queryForObject("""
+                SELECT o.storage_key
+                FROM docgrid.document_version v
+                JOIN docgrid.stored_object o
+                    ON o.id = v.object_id
+                WHERE v.id = ?
+                """, String.class, fixture.version());
+
+        Path stored = root().resolve(storageKey);
+
+        assertThat(Files.readAllBytes(stored))
+                .isEqualTo(original);
+
+        byte[] corrupted = original.clone();
+        corrupted[corrupted.length / 2] ^= 1;
+
+        Files.write(stored, corrupted);
+
+        assertThat(Files.size(stored))
+                .isEqualTo(original.length);
+
+        assertThat(MessageDigest.getInstance("SHA-256")
+                .digest(corrupted))
+                .isNotEqualTo(MessageDigest.getInstance("SHA-256")
+                        .digest(original));
+
+        UUID job = submit(fixture.version());
+
+        awaitState(job, "FAILED");
+
+        assertThat(attemptCount(job)).isEqualTo(1);
+        assertThat(outcomeCount(job, "FAILED")).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT error_code
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, String.class, job))
+                .isEqualTo("CONTENT_INTEGRITY_FAILURE");
+
+        assertThat(resultKey(job)).isNull();
+        assertThat(jdbc.queryForObject("""
+                SELECT result_sha256 IS NULL AND result_size_bytes IS NULL
+                FROM docgrid.processing_job WHERE id = ?
+                """, Boolean.class, job)).isTrue();
+        assertThat(leaseUntil(job)).isNull();
+
+        assertThat(jdbc.queryForObject("""
+                SELECT lease_token
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, UUID.class, job)).isNull();
+
+        awaitIdle();
+
+        Path resultDirectory = root()
+                .resolve("job-results")
+                .resolve(job.toString());
+
+        assertThat(Files.exists(resultDirectory)).isFalse();
+
+        UUID completedToken = jdbc.queryForObject("""
+                SELECT id
+                FROM docgrid.job_attempt
+                WHERE job_id = ?
+                """, UUID.class, job);
+
+        assertThat(repository.fail(
+                job, completedToken, "STORAGE_UNAVAILABLE", true))
+                .isFalse();
+
+        assertThat(state(job)).isEqualTo("FAILED");
+        assertThat(attemptCount(job)).isEqualTo(1);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT error_code
+                FROM docgrid.processing_job
+                WHERE id = ?
+                """, String.class, job))
+                .isEqualTo("CONTENT_INTEGRITY_FAILURE");
+
+        assertThat(Files.readAllBytes(stored))
+                .isEqualTo(corrupted);
+
+        System.out.println(
+                "INTEGRITY_FAILURE_VERIFIED job=" + job
+                + " state=FAILED attempts=1"
+                + " result=absent"
+                + " staleFailure=rejected"
+                + " capacity=restored");
     }
 
     @Test
@@ -347,8 +450,8 @@ class AutomaticJobExecutionTests {
 
         // Occupy extraction capacity so automatic dispatch
         // cannot claim the fixture before the test does.
-        try (var first = capacity.tryReserve().orElseThrow();
-             var second = capacity.tryReserve().orElseThrow()) {
+        try (var first = reserveExtractionCapacity();
+             var second = reserveExtractionCapacity()) {
 
             UUID job = submit(fixture.version());
 
@@ -695,14 +798,12 @@ class AutomaticJobExecutionTests {
                     .isNull();
 
             assertThat(repository.complete(
-                    job, lease, "stale-result"))
+                    job, lease, new PublishedResult(
+                        PublishedResult.keyFor(job, lease), 100, "a".repeat(64))))
                     .isFalse();
 
-            assertThat(executor.availableWorkerSlots())
-                    .isEqualTo(executor.limit());
-
-            assertThat(capacity.availablePermits())
-                    .isEqualTo(capacity.limit());
+            // Automatic dispatch may transiently reserve capacity.
+            awaitIdle();
 
             System.out.println(
                     "ACTIVE_CANCEL_COMPLETE job=" + job
@@ -872,7 +973,25 @@ class AutomaticJobExecutionTests {
         assertThat(path.startsWith(root())).isTrue();
         assertThat(Files.isRegularFile(path)).isTrue();
 
-        var result = json.readTree(Files.readAllBytes(path));
+        byte[] bytes = Files.readAllBytes(path);
+        assertThat(jdbc.queryForObject("""
+                SELECT result_size_bytes
+                FROM docgrid.processing_job WHERE id = ?
+                """, Long.class, job)).isEqualTo((long) bytes.length);
+
+        assertThat(jdbc.queryForObject("""
+                SELECT encode(result_sha256, 'hex')
+                FROM docgrid.processing_job WHERE id = ?
+                """, String.class, job)).isEqualTo(
+                        java.util.HexFormat.of().formatHex(
+                                MessageDigest.getInstance("SHA-256").digest(bytes)));
+
+        assertThat(jdbc.queryForObject("""
+                SELECT result_integrity_version
+                FROM docgrid.processing_job WHERE id = ?
+                """, Integer.class, job)).isEqualTo(1);
+
+        var result = json.readTree(bytes);
 
         assertThat(result.path("schemaVersion").asInt())
                 .isEqualTo(1);
@@ -970,6 +1089,33 @@ class AutomaticJobExecutionTests {
 
             return expected.equals(current);
         }, "Job " + job + " expected " + expected);
+    }
+
+    private ExtractionCapacity.Reservation reserveExtractionCapacity()
+            throws InterruptedException {
+
+        long deadline = System.nanoTime()
+                + Duration.ofSeconds(10).toNanos();
+
+        while (true) {
+
+            var reservation = capacity.tryReserve();
+
+            if (reservation.isPresent()) {
+                return reservation.orElseThrow();
+            }
+
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError(
+                        "Timed out acquiring extraction capacity"
+                        + "; available=" + capacity.availablePermits()
+                        + "; limit=" + capacity.limit()
+                        + "; workerSlots="
+                        + executor.availableWorkerSlots());
+            }
+
+            Thread.sleep(10);
+        }
     }
 
     private void awaitIdle() throws Exception {

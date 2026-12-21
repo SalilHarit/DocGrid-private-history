@@ -19,27 +19,25 @@ import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import tools.jackson.databind.json.JsonMapper;
 
 @Component
 @Profile("dev")
-public class LocalJobResultStorage {
+@ConditionalOnProperty(name = "docgrid.storage.provider", havingValue = "local", matchIfMissing = true)
+public class LocalJobResultStorage implements JobResultStorage {
 
-    public record ResultContent(
-            UUID documentId,
-            String outcome,
-            String text) {
-    }
+
 
 
     private static final String NAMESPACE = "job-results";
 
     private static final String RESULT_NAME = "result.json";
 
-    private static final int MAX_RESULT_BYTES =
-            8 * 1024 * 1024;
+    private static final long MAX_RESULT_BYTES =
+            PublishedResult.MAX_SIZE_BYTES;
 
     private final Path root;
     private final JsonMapper json;
@@ -62,6 +60,7 @@ public class LocalJobResultStorage {
      * The caller must subsequently complete the job using
      * the same lease token.
      */
+    @Override
     public PublishedResult publish(
             UUID jobId,
             UUID leaseToken,
@@ -158,10 +157,7 @@ public class LocalJobResultStorage {
     public static String keyFor(
             UUID jobId, UUID leaseToken) {
 
-        return NAMESPACE
-                + "/" + Objects.requireNonNull(jobId)
-                + "/" + Objects.requireNonNull(leaseToken)
-                + "/" + RESULT_NAME;
+        return PublishedResult.keyFor(jobId, leaseToken);
     }
 
     private void ensureDirectory(Path directory)
@@ -234,11 +230,7 @@ public class LocalJobResultStorage {
         }
     }
 
-    public record PublishedResult(
-            String key,
-            long sizeBytes,
-            String sha256) {
-    }
+
 
     public record ResultEnvelope(
             int schemaVersion,

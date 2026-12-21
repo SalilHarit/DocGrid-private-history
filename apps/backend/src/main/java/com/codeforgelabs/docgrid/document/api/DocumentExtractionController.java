@@ -1,7 +1,7 @@
 package com.codeforgelabs.docgrid.document.api;
 
 import com.codeforgelabs.docgrid.document.application.DocumentExtractionService;
-import com.codeforgelabs.docgrid.document.application.DocumentExtractionService.Extraction;
+import com.codeforgelabs.docgrid.document.application.Extraction;
 
 import java.security.Principal;
 import java.util.UUID;

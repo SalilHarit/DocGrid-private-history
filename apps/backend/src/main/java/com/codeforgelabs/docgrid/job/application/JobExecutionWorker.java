@@ -1,11 +1,11 @@
 package com.codeforgelabs.docgrid.job.application;
 
-import com.codeforgelabs.docgrid.document.application.DocumentExtractionService;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
+import com.codeforgelabs.docgrid.document.application.ReservedDocumentExtraction;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;
-import com.codeforgelabs.docgrid.storage.LocalJobResultStorage;
+import com.codeforgelabs.docgrid.storage.JobResultStorage;
+import com.codeforgelabs.docgrid.storage.PublishedResult;
+import com.codeforgelabs.docgrid.storage.ResultContent;
 
 import java.io.IOException;
 import java.util.Objects;
@@ -23,16 +23,16 @@ public class JobExecutionWorker {
     private static final Logger log =
             LoggerFactory.getLogger(JobExecutionWorker.class);
 
-    private final JobLifecycleRepository repository;
+    private final JobCoordinationPort repository;
 
-    private final DocumentExtractionService extraction;
+    private final ReservedDocumentExtraction extraction;
 
-    private final LocalJobResultStorage storage;
+    private final JobResultStorage storage;
 
     public JobExecutionWorker(
-            JobLifecycleRepository repository,
-            DocumentExtractionService extraction,
-            LocalJobResultStorage storage) {
+            JobCoordinationPort repository,
+            ReservedDocumentExtraction extraction,
+            JobResultStorage storage) {
 
         this.repository = repository;
         this.extraction = extraction;
@@ -88,7 +88,7 @@ public class JobExecutionWorker {
             JobClaim claim,
             ExtractionCapacity.Reservation reservation) {
 
-        DocumentExtractionService.Extraction result;
+        com.codeforgelabs.docgrid.document.application.Extraction result;
 
         try {
 
@@ -136,17 +136,23 @@ public class JobExecutionWorker {
             return acknowledgeOrLose(claim);
         }
 
-        LocalJobResultStorage.PublishedResult published;
+        PublishedResult published;
 
         try {
 
             published = storage.publish(
                     claim.jobId(),
                     claim.leaseToken(),
-                    new LocalJobResultStorage.ResultContent(
+                    new ResultContent(
                             result.documentId(),
                             result.outcome().name(),
                             result.text()));
+
+            if (published == null || !PublishedResult.keyFor(
+                    claim.jobId(), claim.leaseToken()).equals(published.key())) {
+                throw new IllegalArgumentException(
+                        "Published result does not belong to this attempt");
+            }
 
         } catch (IOException failure) {
 
@@ -177,7 +183,7 @@ public class JobExecutionWorker {
             if (repository.complete(
                     claim.jobId(),
                     claim.leaseToken(),
-                    published.key())) {
+                    published)) {
 
                 return ExecutionOutcome.SUCCEEDED;
             }

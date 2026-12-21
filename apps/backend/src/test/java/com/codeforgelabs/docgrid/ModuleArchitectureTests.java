@@ -84,4 +84,48 @@ class ModuleArchitectureTests {
                             "..infrastructure..")
                     .should().dependOnClassesThat()
                     .resideInAPackage("..api..");
+
+    @ArchTest
+    static final ArchRule AR_09_APPLICATION_NO_LOCAL_RESULT_STORAGE =
+            noClasses()
+                    .that().resideInAPackage("..application..")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalJobResultStorage");
+
+    @ArchTest
+    static final ArchRule AR_10_DOCUMENT_READ_NO_LOCAL_UPLOAD_STORAGE =
+            noClasses()
+                    .that().haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.document.application.DocumentReadService")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalUploadStorage");
+
+    @ArchTest
+    static final ArchRule AR_11_NO_SPRING_RESOURCE_OUTSIDE_API =
+            noClasses()
+                    .that().resideInAnyPackage(
+                            "..docgrid.storage..",
+                            "..docgrid.document.application..",
+                            "..docgrid.job.application..")
+                    .should().dependOnClassesThat()
+                    .resideInAPackage("org.springframework.core.io..");
+
+    @ArchTest
+    static final ArchRule AR_12_UPLOAD_NO_LOCAL_STORAGE =
+            noClasses()
+                    .that().haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.document.application.DocumentUploadService")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalUploadStorage");
+
+    @ArchTest
+    static final ArchRule AR_13_APPLICATION_NO_LOCAL_UPLOAD_STORAGE =
+            noClasses()
+                    .that().resideInAPackage("..application..")
+                    .should().dependOnClassesThat()
+                    .haveFullyQualifiedName(
+                            "com.codeforgelabs.docgrid.storage.LocalUploadStorage");
 }

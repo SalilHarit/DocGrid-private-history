@@ -1,7 +1,8 @@
 package com.codeforgelabs.docgrid.document.application;
 
 import com.codeforgelabs.docgrid.identity.LocalDocumentOwner;
-import com.codeforgelabs.docgrid.storage.LocalUploadStorage;
+import com.codeforgelabs.docgrid.storage.OriginalDocumentReader;
+import com.codeforgelabs.docgrid.storage.OriginalContent;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure;
 import com.codeforgelabs.docgrid.processing.ProcessingFailure.Code;
 import java.io.IOException;
@@ -14,7 +15,6 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Profile;
-import org.springframework.core.io.Resource;
 import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -45,10 +45,10 @@ public class DocumentReadService {
             """;
 
     private final JdbcTemplate jdbc;
-    private final LocalUploadStorage storage;
+    private final OriginalDocumentReader storage;
     private final TransactionTemplate listTransaction;
 
-    public DocumentReadService(JdbcTemplate jdbc, LocalUploadStorage storage,
+    public DocumentReadService(JdbcTemplate jdbc, OriginalDocumentReader storage,
             PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.storage = storage;
@@ -87,7 +87,7 @@ public class DocumentReadService {
         OwnedVersion version = findOwnedVersion(username, documentId);
         long size = version.metadata().sizeBytes();
         try {
-            return new Download(storage.original(version.objectId(), version.storageKey(), size), size);
+            return new Download(storage.original(version.objectId(), version.storageKey(), size), size, version.metadata().sha256());
         } catch (IOException failure) {
             log.warn("Private original unavailable for object {}", version.objectId());
             throw storageUnavailable(failure);
@@ -153,7 +153,8 @@ public class DocumentReadService {
                             version.objectId(),
                             version.storageKey(),
                             size),
-                    size);
+                    size,
+                    version.metadata().sha256());
 
         } catch (IOException failure) {
             log.warn(
@@ -201,5 +202,5 @@ public class DocumentReadService {
 
     public record DocumentPage(List<DocumentMetadata> items, int page, int size, long totalElements) {}
 
-    public record Download(Resource content, long size) {}
+    public record Download(OriginalContent content, long size, String sha256) {}
 }

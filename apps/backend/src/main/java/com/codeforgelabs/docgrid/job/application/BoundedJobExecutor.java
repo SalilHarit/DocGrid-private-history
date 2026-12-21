@@ -1,7 +1,5 @@
 package com.codeforgelabs.docgrid.job.application;
 
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository;
-import com.codeforgelabs.docgrid.job.infrastructure.JobLifecycleRepository.JobClaim;
 import com.codeforgelabs.docgrid.processing.ExtractionCapacity;
 
 import java.util.Objects;
@@ -29,7 +27,7 @@ public class BoundedJobExecutor implements AutoCloseable {
     private static final Logger log =
             LoggerFactory.getLogger(BoundedJobExecutor.class);
 
-    private final JobLifecycleRepository repository;
+    private final JobCoordinationPort repository;
 
     private final JobExecutionWorker worker;
 
@@ -48,7 +46,7 @@ public class BoundedJobExecutor implements AutoCloseable {
     private boolean accepting = true;
 
     public BoundedJobExecutor(
-            JobLifecycleRepository repository,
+            JobCoordinationPort repository,
             JobExecutionWorker worker,
             JobLeaseHeartbeat heartbeat,
             ExtractionCapacity extractionCapacity,

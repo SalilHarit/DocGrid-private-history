@@ -17,15 +17,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
-import org.springframework.core.io.InputStreamResource;
-import org.springframework.core.io.Resource;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.server.ResponseStatusException;
 
 @Component
 @Profile("dev")
-public class LocalUploadStorage {
+@ConditionalOnProperty(name = "docgrid.storage.provider", havingValue = "local", matchIfMissing = true)
+public class LocalUploadStorage implements OriginalDocumentReader, UploadStagingStorage, UploadRecoveryStorage {
     private static final Logger log = LoggerFactory.getLogger(LocalUploadStorage.class);
     private static final int BUFFER_SIZE = 64 * 1024;
     private static final String ORIGINAL_NAME = "original.pdf";
@@ -37,6 +37,7 @@ public class LocalUploadStorage {
     }
 
 
+    @Override
     public void prepareNewObject(UUID objectId) throws IOException {
 
         ensureRoot();
@@ -62,6 +63,7 @@ public class LocalUploadStorage {
      * Creates staging bytes under an already-registered object identity.
      * The caller is responsible for holding the object lock.
      */
+    @Override
     public StagedUpload stage(
             InputStream input, long maxBytes, UUID objectId)
             throws IOException {
@@ -95,19 +97,46 @@ public class LocalUploadStorage {
                     output.write(buffer, 0, read);
                 }
             }
-            return new StagedUpload(staged, size, digest.digest());
+            return new LocalStagedUpload(staged, size, digest.digest());
         } catch (IOException | RuntimeException failure) {
             delete(staged);
             throw failure;
         }
     }
 
+    /**
+     * Check that a remote adapter is consuming our actual scratch handle, not
+     * an arbitrary caller-supplied path. The caller holds the object lock.
+     */
+    public void validateStagedUpload(StagedUpload staged, UUID objectId) throws IOException {
+        if (!(staged instanceof LocalStagedUpload local)
+                || !stagingPath(objectId).equals(local.path())) {
+            throw new IOException("Staging handle does not belong to the object");
+        }
+        validateOriginal(local.path(), local.size());
+    }
+
+    @Override
+    public String promote(StagedUpload staged, UUID objectId, UUID attemptId)
+            throws IOException {
+        java.util.Objects.requireNonNull(attemptId);
+        return promote(staged, objectId);
+    }
+
+    @Override
     public String promote(StagedUpload staged, UUID objectId) throws IOException {
+
+        if (!(staged instanceof LocalStagedUpload local)
+                || !stagingPath(objectId).equals(local.path())) {
+            throw new IOException(
+                    "Staging handle does not belong to the object");
+        }
+
         Path directory = root.resolve(objectId.toString());
         Files.createDirectory(directory, permissions("rwx------"));
         Path target = directory.resolve(ORIGINAL_NAME);
         try {
-            Files.move(staged.path(), target, StandardCopyOption.ATOMIC_MOVE);
+            Files.move(local.path(), target, StandardCopyOption.ATOMIC_MOVE);
         } catch (IOException failure) {
             delete(target);
             delete(directory);
@@ -120,6 +149,7 @@ public class LocalUploadStorage {
      * Reclaims only the deterministic staging path for a validated claim.
      * The caller must hold the object lock and active recovery claim.
      */
+    @Override
     public void deleteStagedForRecovery(UUID objectId)
             throws IOException {
 
@@ -148,16 +178,17 @@ public class LocalUploadStorage {
         }
     }
 
-    public Resource original(UUID objectId, String storageKey, long expectedSize) throws IOException {
+    @Override
+    public OriginalContent original(UUID objectId, String storageKey, long expectedSize) throws IOException {
         if (!keyFor(objectId).equals(storageKey)) {
             throw new IOException("Original storage key does not match its object");
         }
         Path path = root.resolve(objectId.toString()).resolve(ORIGINAL_NAME);
         validateOriginal(path, expectedSize);
-        return new InputStreamResource(() -> {
+        return () -> {
             validateOriginal(path, expectedSize);
             return Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
-        }, "Private PDF original");
+        };
     }
 
     public void discardOriginal(UUID objectId) {
@@ -171,6 +202,14 @@ public class LocalUploadStorage {
      * The caller must hold the object file lock and a validated DB row lock.
      * Unlike discardOriginal, deletion failures propagate to the caller.
      */
+    @Override
+    public void deleteOriginalForRecovery(UUID objectId, UUID attemptId)
+            throws IOException {
+        java.util.Objects.requireNonNull(attemptId);
+        deleteOriginalForRecovery(objectId);
+    }
+
+    @Override
     public void deleteOriginalForRecovery(UUID objectId) throws IOException {
         Path directory = root.resolve(objectId.toString());
         validateDirectories(directory);
@@ -250,7 +289,7 @@ public class LocalUploadStorage {
         }
     }
 
-    public record StagedUpload(Path path, long size, byte[] digest) implements AutoCloseable {
+    private record LocalStagedUpload(Path path, long size, byte[] digest) implements StagedUpload {
         @Override
         public void close() {
             delete(path);

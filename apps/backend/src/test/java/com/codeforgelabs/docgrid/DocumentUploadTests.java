@@ -1143,7 +1143,7 @@ class DocumentUploadTests {
     }
 
     @Test
-    void extractionDistinguishesMissingAndMalformedOriginals()
+    void extractionDistinguishesMissingAndCorruptedOriginals()
             throws Exception {
 
         try (var alice = client(); var bob = client()) {
@@ -1177,8 +1177,8 @@ class DocumentUploadTests {
                 Files.move(backup, original);
             }
 
-            // Preserve file length so storage validation passes.
-            // The processor must reject the malformed content.
+            // Preserve file length to exercise SHA-256 verification.
+            // Integrity verification must reject corruption before parsing.
             byte[] malformed = new byte[bytes.length];
 
             java.util.Arrays.fill(malformed, (byte) 'x');
@@ -1188,7 +1188,7 @@ class DocumentUploadTests {
             try {
 
                 assertThat(extractText(alice, id, BASIC, token)
-                        .statusCode()).isEqualTo(422);
+                        .statusCode()).isEqualTo(500);
 
             } finally {
 
@@ -1589,6 +1589,8 @@ class DocumentUploadTests {
                                     + interval '60 seconds'
                                 ELSE NULL END,
                             result_key = ?,
+                            result_sha256 = ?,
+                            result_size_bytes = ?,
                             error_code = ?,
                             updated_at = clock_timestamp()
                         WHERE id = ?
@@ -1600,17 +1602,26 @@ class DocumentUploadTests {
                             2, running ? token : null);
                     statement.setBoolean(3, running);
 
+                    boolean succeeded = state.equals("SUCCEEDED");
                     statement.setString(4,
-                            state.equals("SUCCEEDED")
-                                ? "fixture/" + job
+                            succeeded
+                                ? com.codeforgelabs.docgrid.storage.PublishedResult
+                                        .keyFor(job, token)
                                 : null);
+                    // Synthetic descriptor for a terminal-state HTTP fixture.
+                    statement.setBytes(5, succeeded ? new byte[32] : null);
+                    if (succeeded) {
+                        statement.setLong(6, 1L);
+                    } else {
+                        statement.setNull(6, java.sql.Types.BIGINT);
+                    }
 
-                    statement.setString(5,
+                    statement.setString(7,
                             state.equals("FAILED")
                                 ? "INVALID_PDF"
                                 : null);
 
-                    statement.setObject(6, job);
+                    statement.setObject(8, job);
 
                     assertThat(statement.executeUpdate())
                             .isEqualTo(1);
