@@ -24,7 +24,7 @@ class IndexWorkRepositoryTests {
         source=new DriverManagerDataSource(pg.getJdbcUrl(),"docgrid_indexer","synthetic-index-work-password");
     }
     @AfterAll static void stop(){if(pg!=null)pg.stop();}
-    @BeforeEach void reset(){admin.execute("TRUNCATE docgrid_index.indexed_result,docgrid_index.index_admission,docgrid_index.completed_job,docgrid_index.inbox_event");}
+    @BeforeEach void reset(){admin.execute("TRUNCATE docgrid_index.search_chunk,docgrid_index.indexed_result,docgrid_index.index_admission,docgrid_index.completed_job,docgrid_index.inbox_event");}
     private UUID seed(){
         UUID job=UUID.randomUUID();
         admin.update("""

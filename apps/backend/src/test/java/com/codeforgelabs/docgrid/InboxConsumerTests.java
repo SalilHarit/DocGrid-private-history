@@ -37,7 +37,7 @@ class InboxConsumerTests {
         kafka.start();
     }
     @AfterAll static void cleanup(){try{if(kafka!=null)kafka.stop();}finally{if(postgres!=null)postgres.stop();}}
-    @BeforeEach void reset(){admin.execute("TRUNCATE docgrid_index.indexed_result, docgrid_index.index_admission, docgrid_index.completed_job, docgrid_index.inbox_event");}
+    @BeforeEach void reset(){admin.execute("TRUNCATE docgrid_index.search_chunk, docgrid_index.indexed_result, docgrid_index.index_admission, docgrid_index.completed_job, docgrid_index.inbox_event");}
     private record Fixture(String key,String body,OutboxRepository.Event event){}
     private Fixture fixture(UUID job,UUID id){
         var payload=mapper.createObjectNode();
