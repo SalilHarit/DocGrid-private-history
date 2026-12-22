@@ -178,3 +178,60 @@ tasks.register('localEmbeddingSmoke', JavaExec) {
     mainClass = 'com.codeforgelabs.docgrid.LocalEmbeddingSmoke'
     jvmArgs '-Xmx256m'
 }
+
+// DG-015 A2c: independent Spring AI embedding process.
+sourceSets {
+    embedding {
+        java.srcDirs = ['src/main/java', 'src/embedding/java']
+
+        java.include \
+            'com/codeforgelabs/docgrid/embedding/EmbeddingMain.java', \
+            'com/codeforgelabs/docgrid/embedding/EmbeddingWorkExecutor.java', \
+            'com/codeforgelabs/docgrid/embedding/EmbeddingWorkRepository.java', \
+            'com/codeforgelabs/docgrid/embedding/BoundedEmbeddingAdapter.java', \
+            'com/codeforgelabs/docgrid/embedding/LocalOllamaEmbedding.java'
+    }
+}
+
+dependencies {
+    embeddingImplementation platform(
+        'org.springframework.ai:spring-ai-bom:2.1.1'
+    )
+
+    embeddingImplementation 'org.springframework.ai:spring-ai-ollama'
+    embeddingImplementation 'org.springframework:spring-jdbc'
+    embeddingImplementation 'org.springframework:spring-tx'
+    embeddingImplementation 'org.slf4j:slf4j-api'
+
+    embeddingRuntimeOnly 'org.postgresql:postgresql'
+    embeddingRuntimeOnly 'ch.qos.logback:logback-classic'
+}
+
+tasks.register('embeddingDistribution', Sync) {
+    dependsOn tasks.named('embeddingClasses')
+
+    into layout.buildDirectory.dir('independent-embedding')
+
+    from(sourceSets.embedding.output) {
+        into 'classes'
+    }
+
+    from(configurations.embeddingRuntimeClasspath) {
+        into 'lib'
+    }
+
+    doFirst {
+        def forbidden =
+            configurations.embeddingRuntimeClasspath
+                .resolvedConfiguration.resolvedArtifacts.findAll {
+                    it.name.toLowerCase() =~
+                        /hibernate|hikaricp|flyway|tomcat|spring-boot|kafka|redis|pdfbox|aws-sdk|testcontainers/
+                }
+
+        if (!forbidden.empty) {
+            throw new GradleException(
+                "Forbidden embedding dependencies: ${forbidden}"
+            )
+        }
+    }
+}
