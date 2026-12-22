@@ -5,6 +5,8 @@
 \getenv relay_password DOCGRID_DB_RELAY_PASSWORD
 \set indexer_password ''
 \getenv indexer_password DOCGRID_DB_INDEXER_PASSWORD
+\set search_password ''
+\getenv search_password DOCGRID_DB_SEARCH_PASSWORD
 
 BEGIN;
 SET LOCAL lock_timeout = '5s';
@@ -25,12 +27,19 @@ SELECT length(:'migration_password') = 0 OR length(:'runtime_password') = 0
            (:'indexer_password' = :'bootstrap_password'
             OR :'indexer_password' = :'migration_password'
             OR :'indexer_password' = :'runtime_password'
-            OR :'indexer_password' = :'relay_password')) AS invalid_passwords
+            OR :'indexer_password' = :'relay_password'))
+       OR (length(:'search_password') > 0 AND
+           (length(:'search_password') < 32
+            OR :'search_password' = :'bootstrap_password'
+            OR :'search_password' = :'migration_password'
+            OR :'search_password' = :'runtime_password'
+            OR :'search_password' = :'relay_password'
+            OR :'search_password' = :'indexer_password')) AS invalid_passwords
 \gset
 
 \if :invalid_passwords
 DO $$ BEGIN
-    RAISE EXCEPTION 'Set distinct passwords for bootstrap, migration, runtime, relay and indexer roles';
+    RAISE EXCEPTION 'Set distinct role passwords; search password must be at least 32 characters';
 END $$;
 \endif
 
@@ -61,6 +70,16 @@ SELECT length(:'indexer_password') > 0 AS enable_indexer
 \if :enable_indexer
 ALTER ROLE docgrid_indexer WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
     NOREPLICATION NOBYPASSRLS PASSWORD :'indexer_password';
+\endif
+
+SELECT 'CREATE ROLE docgrid_search_reader NOLOGIN'
+WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'docgrid_search_reader')
+\gexec
+SELECT length(:'search_password') > 0 AS enable_search
+\gset
+\if :enable_search
+ALTER ROLE docgrid_search_reader WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOREPLICATION NOBYPASSRLS PASSWORD :'search_password';
 \endif
 
 ALTER ROLE docgrid_migrator WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE

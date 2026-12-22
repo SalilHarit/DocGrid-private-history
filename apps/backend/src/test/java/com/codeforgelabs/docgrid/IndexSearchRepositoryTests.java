@@ -132,7 +132,7 @@ class IndexSearchRepositoryTests {
             UUID workspace=UUID.randomUUID(),owner=UUID.randomUUID();
             UUID job=publish(db,ds,workspace,owner,"EXTRACTED","historical invoice");
             publish(db,ds,workspace,owner,"OCR_REQUIRED","");
-            var flyway=migration(old).load();
+            var flyway=migration(old).target(MigrationVersion.fromVersion("15")).load();
             assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
             assertThat(flyway.migrate().migrationsExecuted).isZero();
             assertThat(db.queryForObject("SELECT count(*) FROM docgrid_index.search_chunk",Integer.class)).isEqualTo(1);

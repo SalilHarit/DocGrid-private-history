@@ -1,0 +1,44 @@
+package com.codeforgelabs.docgrid.index;
+
+import com.zaxxer.hikari.HikariConfig;
+import com.zaxxer.hikari.HikariDataSource;
+import jakarta.annotation.PreDestroy;
+import java.util.List;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Profile;
+import org.springframework.stereotype.Component;
+
+/** Separate managed pool; deliberately not a DataSource bean or fallback to app privileges. */
+@Component
+@Profile("dev")
+@ConditionalOnProperty(name="docgrid.search.enabled",havingValue="true")
+public final class SearchReader {
+    private final HikariDataSource pool;
+    private final IndexSearchRepository search;
+
+    public SearchReader(@Value("${spring.datasource.url}") String url,
+            @Value("${DOCGRID_DB_SEARCH_PASSWORD:}") String password) {
+        if(password.length()<32)throw new IllegalArgumentException("Search reader credential required");
+        var config=new HikariConfig();
+        config.setJdbcUrl(url);
+        config.setUsername("docgrid_search_reader");
+        config.setPassword(password);
+        config.setPoolName("docgrid-search-reader");
+        config.setMaximumPoolSize(2);
+        config.setMinimumIdle(0);
+        config.setReadOnly(true);
+        config.setConnectionTimeout(3000);
+        config.setValidationTimeout(1000);
+        config.setInitializationFailTimeout(-1);
+        config.addDataSourceProperty("connectTimeout","3");
+        config.addDataSourceProperty("socketTimeout","8");
+        pool=new HikariDataSource(config);
+        search=new IndexSearchRepository(pool);
+    }
+    public List<IndexSearchRepository.Hit> find(UUID workspace,UUID owner,String query,int limit){
+        return search.find(workspace,owner,query,limit);
+    }
+    @PreDestroy public void close(){pool.close();}
+}
