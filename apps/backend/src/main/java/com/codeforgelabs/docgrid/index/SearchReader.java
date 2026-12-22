@@ -43,7 +43,7 @@ public final class SearchReader {
     }
     public List<IndexSearchRepository.Hit> find(UUID workspace,UUID owner,String query,int limit){
         return cache==null ? search.find(workspace,owner,query,limit)
-            : cache.find(workspace,owner,query,limit,()->search.find(workspace,owner,query,limit));
+            : cache.find(workspace,owner,search.generation(workspace,owner),query,limit,()->search.find(workspace,owner,query,limit));
     }
     @PreDestroy public void close(){pool.close();}
 }

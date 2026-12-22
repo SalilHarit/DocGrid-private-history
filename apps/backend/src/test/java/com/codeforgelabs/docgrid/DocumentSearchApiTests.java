@@ -208,6 +208,18 @@ class DocumentSearchApiTests {
             admin.execute("GRANT SELECT (lexemes) ON docgrid_index.search_chunk TO docgrid_search_reader");
         }
     }
+    @Test void committedResultInvalidatesWarmCandidatesBeforeTtl()throws Exception{
+        var first=document(OWNER,"First generation document");
+        project(first,"generationkeyword",first.owner().ownerId(),false);
+        var warm=get(OWNER,PASS,"generationkeyword",20);
+        assertEquals(200,warm.statusCode(),warm.body());
+        assertEquals(1,json.readTree(warm.body()).get("items").size());
+        var next=document(OWNER,"Next generation document");
+        project(next,"generationkeyword",next.owner().ownerId(),false);
+        var fresh=get(OWNER,PASS,"generationkeyword",20);
+        assertEquals(200,fresh.statusCode(),fresh.body());
+        assertEquals(2,json.readTree(fresh.body()).get("items").size());
+    }
     @Test void readerFailureFailsClosed()throws Exception{
         admin.execute("REVOKE SELECT (lexemes) ON docgrid_index.search_chunk FROM docgrid_search_reader");
         try{

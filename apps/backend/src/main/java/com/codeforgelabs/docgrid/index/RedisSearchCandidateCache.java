@@ -9,7 +9,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.dao.DataAccessResourceFailureException;
 import java.util.function.Supplier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -33,6 +35,8 @@ public final class RedisSearchCandidateCache implements AutoCloseable {
     private final JsonMapper json;
     private final Duration ttl;
     private final AtomicLong retryAfter=new AtomicLong();
+    private final ConcurrentHashMap<String,CompletableFuture<List<Hit>>> inFlight=new ConcurrentHashMap<>();
+    private final Semaphore distinctLoads=new Semaphore(64);
 
     public RedisSearchCandidateCache(JsonMapper json,
             @Value("${docgrid.redis.host:127.0.0.1}") String host,
@@ -58,33 +62,80 @@ public final class RedisSearchCandidateCache implements AutoCloseable {
         redis=new StringRedisTemplate(factory);
     }
 
-    public List<Hit> find(UUID workspace,UUID owner,String query,int limit,Supplier<List<Hit>> load){
-        Objects.requireNonNull(workspace);Objects.requireNonNull(owner);
+    public List<Hit> find(UUID workspace,UUID owner,UUID generation,String query,int limit,Supplier<List<Hit>> load){
+        Objects.requireNonNull(workspace);Objects.requireNonNull(owner);Objects.requireNonNull(generation);
         if(query==null||query.isBlank()||query.indexOf(0)>=0||
             query.getBytes(StandardCharsets.UTF_8).length>256||limit<1||limit>50)
             throw new IllegalArgumentException("Invalid search query or limit");
+        String key=key(workspace,owner,generation,query,limit);
+        List<Hit> cached=read(key,workspace,owner,limit);
+        if(cached!=null)return cached;
+
+        CompletableFuture<List<Hit>> existing=inFlight.get(key);
+        if(existing!=null)return await(existing);
+        if(!distinctLoads.tryAcquire()){
+            existing=inFlight.get(key);
+            if(existing!=null)return await(existing);
+            throw new DataAccessResourceFailureException("Search cache load capacity exceeded");
+        }
+        var mine=new CompletableFuture<List<Hit>>();
+        existing=inFlight.putIfAbsent(key,mine);
+        if(existing!=null){
+            distinctLoads.release();
+            return await(existing);
+        }
+        try{
+            // Recheck after claiming the miss: another leader may just have populated Redis.
+            cached=read(key,workspace,owner,limit);
+            List<Hit> hits=cached!=null?cached:List.copyOf(load.get());
+            if(cached==null&&!hits.isEmpty()&&valid(hits.toArray(Hit[]::new),workspace,owner,limit))
+                write(key,hits);
+            mine.complete(hits);
+            return hits;
+        }catch(RuntimeException|Error failure){
+            mine.completeExceptionally(failure);
+            throw failure;
+        }finally{
+            inFlight.remove(key,mine);
+            distinctLoads.release();
+        }
+    }
+
+    private boolean inBackoff(){
         long until=retryAfter.get();
-        if(until!=0&&System.nanoTime()-until<0)return load.get();
-        String key=key(workspace,owner,query,limit);
+        return until!=0&&System.nanoTime()-until<0;
+    }
+    private List<Hit> read(String key,UUID workspace,UUID owner,int limit){
+        if(inBackoff())return null;
         try{
             String value=redis.opsForValue().get(key);
             if(value!=null&&value.length()<=MAX_VALUE){
                 Hit[] hits=json.readValue(value,Hit[].class);
                 if(valid(hits,workspace,owner,limit))return List.copyOf(Arrays.asList(hits));
             }
-        }catch(RuntimeException failure){
-            backoff();
-            return load.get();
+        }catch(RuntimeException failure){backoff();}
+        return null;
+    }
+    private void write(String key,List<Hit> hits){
+        if(inBackoff())return;
+        try{
+            String value=json.writeValueAsString(hits);
+            if(value.length()<=MAX_VALUE)redis.opsForValue().set(key,value,ttl);
+        }catch(RuntimeException failure){backoff();}
+    }
+    private static List<Hit> await(CompletableFuture<List<Hit>> shared){
+        try{return shared.get(8,TimeUnit.SECONDS);}
+        catch(InterruptedException e){
+            Thread.currentThread().interrupt();
+            throw new DataAccessResourceFailureException("Search load interrupted",e);
+        }catch(TimeoutException e){
+            // Do not start another DB query on follower timeout.
+            throw new DataAccessResourceFailureException("Search load timed out",e);
+        }catch(ExecutionException e){
+            if(e.getCause() instanceof RuntimeException failure)throw failure;
+            if(e.getCause() instanceof Error failure)throw failure;
+            throw new DataAccessResourceFailureException("Search load failed",e);
         }
-        // The database load is deliberately outside both cache exception handlers.
-        List<Hit> hits=load.get();
-        if(!hits.isEmpty()){
-            try{
-                String value=json.writeValueAsString(hits);
-                if(value.length()<=MAX_VALUE)redis.opsForValue().set(key,value,ttl);
-            }catch(RuntimeException failure){backoff();}
-        }
-        return hits;
     }
 
     private void backoff(){retryAfter.set(System.nanoTime()+Duration.ofSeconds(2).toNanos());}
@@ -102,10 +153,10 @@ public final class RedisSearchCandidateCache implements AutoCloseable {
         }
         return true;
     }
-    private static String key(UUID workspace,UUID owner,String query,int limit){
+    private static String key(UUID workspace,UUID owner,UUID generation,String query,int limit){
         try{
             byte[] digest=MessageDigest.getInstance("SHA-256").digest(query.getBytes(StandardCharsets.UTF_8));
-            return "docgrid:search:candidates:v1:"+workspace+":"+owner+":"+limit+":"+HexFormat.of().formatHex(digest);
+            return "docgrid:search:candidates:v2:"+workspace+":"+owner+":"+generation+":"+limit+":"+HexFormat.of().formatHex(digest);
         }catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
     @Override @PreDestroy public void close(){factory.destroy();}

@@ -19,6 +19,14 @@ public final class IndexSearchRepository {
         jdbc.setQueryTimeout(5);
     }
 
+    public UUID generation(UUID workspace,UUID owner){
+        Objects.requireNonNull(workspace);Objects.requireNonNull(owner);
+        return jdbc.queryForObject("""
+            SELECT COALESCE((SELECT generation FROM docgrid_index.search_generation
+                WHERE workspace_id=? AND owner_id=?),'00000000-0000-0000-0000-000000000000'::uuid)
+            """,UUID.class,workspace,owner);
+    }
+
     public List<Hit> find(UUID workspace, UUID owner, String query, int limit) {
         Objects.requireNonNull(workspace);
         Objects.requireNonNull(owner);

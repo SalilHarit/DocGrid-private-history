@@ -11,6 +11,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.assertj.core.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
 class IndexSearchRepositoryTests {
     static PostgreSQLContainer pg;
@@ -123,6 +125,50 @@ class IndexSearchRepositoryTests {
             """,Boolean.class)).isTrue();
         assertThatThrownBy(()->new JdbcTemplate(source).update("INSERT INTO docgrid_index.search_chunk(job_id,chunk_no,chunk_text) VALUES (?,0,'fake')",job))
             .isInstanceOf(org.springframework.dao.DataAccessException.class);
+    }
+    @Test void generationIsScopedAndRollsBackWithFailedChunks(){
+        UUID w=UUID.randomUUID(),o=UUID.randomUUID(),other=UUID.randomUUID();
+        var reader=new IndexSearchRepository(source);
+        UUID missing=reader.generation(w,o);
+        assertEquals(new UUID(0,0),missing);
+        publish(admin,source,w,o,"EXTRACTED","first");
+        UUID first=reader.generation(w,o);
+        assertNotEquals(missing,first);
+        publish(admin,source,w,other,"EXTRACTED","other");
+        assertEquals(first,reader.generation(w,o));
+        assertNotEquals(missing,reader.generation(w,other));
+        UUID job=seed(admin,w);
+        var worker=new IndexWorkRepository(source);
+        var claim=worker.claim().orElseThrow();
+        assertEquals(job,claim.jobId());
+        admin.execute("ALTER TABLE docgrid_index.search_chunk ADD CONSTRAINT reject_generation CHECK (chunk_text<>'rejected')");
+        try{
+            assertThatThrownBy(()->worker.complete(claim,result(claim,o,"EXTRACTED","rejected")))
+                .isInstanceOf(org.springframework.dao.DataIntegrityViolationException.class);
+            assertEquals(first,reader.generation(w,o));
+        }finally{admin.execute("ALTER TABLE docgrid_index.search_chunk DROP CONSTRAINT reject_generation");}
+        assertThat(worker.complete(claim,result(claim,o,"EXTRACTED","rejected"))).isTrue();
+        assertNotEquals(first,reader.generation(w,o));
+        assertThat(admin.queryForObject("""
+            SELECT NOT has_table_privilege('docgrid_indexer','docgrid_index.search_generation','UPDATE')
+                AND NOT has_table_privilege('docgrid_search_reader','docgrid_index.search_generation','INSERT')
+                AND NOT has_table_privilege('docgrid_app','docgrid_index.search_generation','SELECT')
+            """,Boolean.class)).isTrue();
+    }
+    @Test @Timeout(120) void upgradesV16AndBackfillsScopeGenerations(){
+        try(var old=PostgreSqlMigrationTests.newPostgres()){
+            old.start();
+            migration(old).target(MigrationVersion.fromVersion("16")).load().migrate();
+            var db=admin(old);var ds=indexer(old,db);
+            UUID w=UUID.randomUUID(),o=UUID.randomUUID();
+            publish(db,ds,w,o,"EXTRACTED","first");
+            publish(db,ds,w,o,"EXTRACTED","second");
+            var flyway=migration(old).target(MigrationVersion.fromVersion("17")).load();
+            assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
+            assertThat(flyway.migrate().migrationsExecuted).isZero();
+            assertThat(db.queryForObject("SELECT count(*) FROM docgrid_index.search_generation",Integer.class)).isEqualTo(1);
+            assertNotEquals(new UUID(0,0),new IndexSearchRepository(ds).generation(w,o));
+        }
     }
     @Test @Timeout(120) void upgradesV14AndBackfillsExistingResults(){
         try(var old=PostgreSqlMigrationTests.newPostgres()){
