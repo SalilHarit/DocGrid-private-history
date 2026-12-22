@@ -16,6 +16,16 @@
 | M11 | Local Kubernetes deployment and rollout, Redis and optional local embedding-model profile; T11 complete |
 | M12 | Benchmarks, failure experiments, restore drill, runbooks and portfolio evidence; cache and retrieval quality/resource comparison, T12–14 |
 
+## Implementation status — 22 December 2026 (merged into main)
+
+**M08 / DG-015 remains in progress; neither T09 nor M08 has been accepted.** [PR #42](https://github.com/SalilHarit/DocGrid-private-history/pull/42) merged on 22 December 2026 (merge commit `aa5da82331bc3b54d929143e2e426c33a046792f`, source head `f31edb5cf28756506d667bba12ef6696a390cb68`). Integrated scope: authorized lexical search, comparison, Redis candidate cache, pgvector durable embedding work and independent local embedding process. This merge is an implementation checkpoint, not a milestone closure.
+
+**Verification:** On the committed source head, `clean test embeddingDistribution --no-daemon --rerun-tasks` completed `BUILD SUCCESSFUL` on 22 December 2026 (19 Gradle tasks, about six minutes). An earlier isolated Ollama/pgvector smoke produced an `EMBEDDED` item with 768 dimensions and approximately unit norm. Earlier 401/401 regression evidence predates worker packaging; final JUnit totals and skipped-test rationale have not been recorded here.
+
+**Open gates:** confirm skipped-test rationale and final test totals; test crash/restart recovery, stale lease fencing, concurrent claims and bounded retry on isolated data; review migration and authorization boundaries and unavailable-model fallback; separately complete DG-015/T09 acceptance and DG-016 DAG scope. Do not infer production readiness or full M08 completion from the merge.
+
+**Current dependency note:** merged Gradle declares Spring Boot 4.2.1 and Spring AI BOM 2.1.1. The independent entry point directly constructs `LocalOllamaEmbedding`; Spring AI dependencies alone do not prove use of the `EmbeddingModel` abstraction.
+
 ## Sprint 1 (M01 only)
 Goal: repeatable foundation, no business feature. DG-001 creates the repository and branch workflow. DG-002 verifies and pins the toolchain. DG-003 scaffolds Spring Boot and the dev and test profiles. DG-004 adds Compose PostgreSQL, Flyway and health checks. DG-005 adds the Testcontainers smoke test and verifies the build from a clean local checkout. DG-006 is the owner walkthrough and M02 approval. The proposed effort is 12–18 hours. Document tables follow the M02 design review. A ticket is ready when acceptance criteria are clear, dependencies are available and the owner understands the exercise. Completion requires reviewed code, passing applicable tests, updated documentation and traceability, and recorded blockers.
 
@@ -45,6 +55,6 @@ Owner requested these technologies in the remaining roadmap. Implementation and 
 - Test Redis loss/flush, model outage/restart, repeated event replay, stale vector rebuild and restoration of PostgreSQL plus object storage; verify original checksums, authorization and no conflicting business results. Cache is not backed up as authoritative state. Versioned vector projection is restored or rebuilt with verified model identity. Record recovery times and runbooks.
 
 ### Dependency and scope gates
-- Current branch uses Java 21, Spring Boot 4.2.0, Gradle and PostgreSQL 17.12. Verify stable Spring AI BOM compatibility against https://docs.spring.io/spring-ai/reference/upgrading/spring-ai-2-1.html (2.1 line targets Boot 4.2), actual resolved dependency graph, and clean build before pinning; do not import arbitrary latest/snapshot dependencies or downgrade the platform silently. Verify pgvector image/extension and migration permissions before changing the database; use a separate disposable lab if necessary.
+- The merged DG-015 backend uses Java 21, Spring Boot 4.2.1, Gradle and PostgreSQL 17.12 in the documented local lab. Verify stable Spring AI BOM compatibility against https://docs.spring.io/spring-ai/reference/upgrading/spring-ai-2-1.html (2.1 line targets Boot 4.2), actual resolved dependency graph, and clean build before pinning; do not import arbitrary latest/snapshot dependencies or downgrade the platform silently. Verify pgvector image/extension and migration permissions before changing the database; use a separate disposable lab if necessary.
 - Reuse Spring Data Redis and a pinned Redis image. Prefer PostgreSQL full-text/vector persistence over a second durable vector store; Redis is a replaceable acceleration layer. Use Testcontainers for real Redis and migration tests, isolated deterministic AI adapter tests and opt-in local model smoke/evaluation. Never insert AI/Redis into the authoritative job/lease/outbox transaction.
 - Proposed additional engineering effort: 18–32 hours for cache, embeddings, and associated tests/operations (excluding optional chat metadata and environment troubleshooting). Re-estimate after compatibility and resource spike. No change to earlier accepted evidence or T01–T08.
