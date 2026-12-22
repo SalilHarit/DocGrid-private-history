@@ -1,6 +1,6 @@
 services:
   postgres:
-    image: &postgres-image docker.io/library/postgres:17.12-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
+    image: &postgres-image docker.io/pgvector/pgvector:1.0.0-pg17-trixie@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061
     environment:
       POSTGRES_DB: docgrid
       POSTGRES_USER: docgrid
@@ -36,6 +36,7 @@ services:
       DOCGRID_DB_RUNTIME_PASSWORD: ${DOCGRID_DB_RUNTIME_PASSWORD:-}
       DOCGRID_DB_RELAY_PASSWORD: ${DOCGRID_DB_RELAY_PASSWORD:-}
       DOCGRID_DB_INDEXER_PASSWORD: ${DOCGRID_DB_INDEXER_PASSWORD:-}
+      DOCGRID_DB_SEARCH_PASSWORD: ${DOCGRID_DB_SEARCH_PASSWORD:-}
     command: ["psql", "-X", "-w", "--set=ON_ERROR_STOP=1", "--file=/bootstrap-roles.sql"]
     volumes:
       - ./bootstrap-roles.sql:/bootstrap-roles.sql:ro

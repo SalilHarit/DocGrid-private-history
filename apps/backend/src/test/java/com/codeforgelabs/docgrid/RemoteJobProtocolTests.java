@@ -68,7 +68,10 @@ import static org.junit.jupiter.api.Assertions.*;
         "DOCGRID_WORKER_SECOND_PASSWORD=synthetic-worker-b-password-1234567890",
         "docgrid.storage.provider=s3",
         "docgrid.jobs.remote.enabled=true",
-        "docgrid.jobs.enabled=false"
+        "docgrid.jobs.enabled=false",
+        "docgrid.index.results.enabled=true",
+        "DOCGRID_INDEXER_USER=protocol-indexer",
+        "DOCGRID_INDEXER_PASSWORD=synthetic-indexer-password-1234567890"
 })
 @Timeout(120)
 class RemoteJobProtocolTests {
@@ -241,6 +244,142 @@ class RemoteJobProtocolTests {
             var request = HttpRequest.newBuilder(endpoint().resolve("/api/v1/documents"))
                     .timeout(Duration.ofSeconds(15)).header("Authorization", basic(A, PA)).GET().build();
             assertEquals(403, http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
+        }
+    }
+
+    @Test void indexerReadsOnlyCommittedVerifiedResultWithDistinctIdentity() throws Exception {
+        try (var fixture=fixture(); var a=client(A,PA);
+                var http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+                    .followRedirects(HttpClient.Redirect.NEVER).build()) {
+            var claim=a.claimRemote().orElseThrow().claim();
+            UUID job=claim.jobId(),token=claim.leaseToken();
+            assertEquals(fixture.job(),job);
+            String text="DOCGRID INDEX RESULT";
+            fixture.resultKey=PublishedResult.keyFor(job,token);
+            var result=results.publish(job,token,new ResultContent(claim.documentId(),"EXTRACTED",text));
+            assertEquals(404,indexGet(http,job,UUID.randomUUID(),"protocol-indexer","synthetic-indexer-password-1234567890").statusCode());
+            assertTrue(a.complete(job,token,result));
+            UUID event=jdbc.queryForObject("SELECT event_id FROM docgrid.outbox_event WHERE aggregate_id=?",UUID.class,job);
+            var response=indexGet(http,job,event,"protocol-indexer","synthetic-indexer-password-1234567890");
+            assertEquals(200,response.statusCode());
+            assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+            var body=json.readTree(response.body());
+            assertEquals(job.toString(),body.get("jobId").asText());
+            assertEquals(event.toString(),body.get("eventId").asText());
+            assertEquals(claim.documentId().toString(),body.get("documentId").asText());
+            assertEquals(claim.versionId().toString(),body.get("versionId").asText());
+            assertEquals(claim.workspaceId().toString(),body.get("workspaceId").asText());
+            assertEquals(claim.ownerId().toString(),body.get("ownerId").asText());
+            assertEquals(result.sha256(),body.get("resultSha256").asText());
+            assertEquals(result.sizeBytes(),body.get("resultSizeBytes").asLong());
+            assertEquals(text,body.get("text").asText());
+            assertFalse(body.has("leaseToken"));assertFalse(body.has("resultKey"));
+            assertEquals(401,indexGet(http,job,event,null,null).statusCode());
+            assertEquals(401,indexGet(http,job,event,"protocol-indexer","wrong").statusCode());
+            assertEquals(403,indexGet(http,job,event,OWNER,"protocol-test-user").statusCode());
+            assertEquals(403,indexGet(http,job,event,A,PA).statusCode());
+            assertEquals(404,indexGet(http,job,UUID.randomUUID(),"protocol-indexer","synthetic-indexer-password-1234567890").statusCode());
+            var publicRequest=HttpRequest.newBuilder(endpoint().resolve("/api/v1/documents"))
+                .header("Authorization",basic("protocol-indexer","synthetic-indexer-password-1234567890")).GET().build();
+            assertEquals(403,http.send(publicRequest,HttpResponse.BodyHandlers.discarding()).statusCode());
+            recovery.deleteObject(r->r.bucket("docgrid-results").key(result.key()));
+            fixture.resultKey=null;
+            var missing=indexGet(http,job,event,"protocol-indexer","synthetic-indexer-password-1234567890");
+            assertEquals(422,missing.statusCode());
+            assertFalse(missing.body().contains(text));
+        }
+    }
+
+    private HttpResponse<String> indexGet(HttpClient http,UUID job,UUID event,String user,String password)throws Exception{
+        var b=HttpRequest.newBuilder(endpoint().resolve("/internal/v1/index/results/"+job+"/"+event))
+            .header("X-DocGrid-Indexer","1").timeout(Duration.ofSeconds(20));
+        if(user!=null)b.header("Authorization",basic(user,password));
+        return http.send(b.GET().build(),HttpResponse.BodyHandlers.ofString());
+    }
+
+    @Test void packagedIndexWorkerReadsRealResultAndCommitsOneProjection() throws Exception {
+        try(var fixture=fixture();var a=client(A,PA)){
+            var candidate = java.util.Optional.<RemoteClaim>empty();
+
+            long claimDeadline = System.nanoTime()
+                + Duration.ofSeconds(10).toNanos();
+
+            do {
+                candidate = a.claimRemote();
+
+                if (candidate.isPresent()) break;
+
+                assertEquals("QUEUED", state(fixture.job()),
+                    "Fixture job unexpectedly left QUEUED state");
+
+                Thread.sleep(100);
+
+            } while (System.nanoTime() < claimDeadline);
+
+            assertTrue(candidate.isPresent(), () ->
+                "Fixture job not claimable: " + jdbc.queryForMap("""
+                    SELECT state, processor_version,
+                           attempt_count, max_attempts,
+                           next_run_at,
+                           clock_timestamp() AS database_now
+                    FROM docgrid.processing_job
+                    WHERE id=?
+                    """, fixture.job()));
+
+            var claim = candidate.orElseThrow().claim();
+            UUID job=claim.jobId(),token=claim.leaseToken();
+            assertEquals(fixture.job(),job);
+            fixture.resultKey=PublishedResult.keyFor(job,token);
+            var result=results.publish(job,token,new ResultContent(claim.documentId(),"EXTRACTED","PACKAGED INDEX WORK"));
+            assertTrue(a.complete(job,token,result));
+            // Seed the consumer-owned projection from the real committed event in the test only.
+            // Kafka-to-projection delivery is separately covered by DG-014.
+            jdbc.update("""
+                INSERT INTO docgrid_index.completed_job(job_id,event_id,document_id,version_id,workspace_id,
+                    processor_version,result_sha256,result_size_bytes,occurred_at)
+                SELECT j.id,e.event_id,j.document_id,j.version_id,j.workspace_id,j.processor_version,
+                    j.result_sha256,j.result_size_bytes,e.created_at
+                FROM docgrid.processing_job j JOIN docgrid.outbox_event e ON e.aggregate_id=j.id
+                WHERE j.id=?
+                """,job);
+            jdbc.execute("ALTER ROLE docgrid_indexer LOGIN PASSWORD 'synthetic-index-work-password'");
+            Path base=Path.of(System.getProperty("docgrid.test.indexerDist")).toAbsolutePath();
+            Path javaExe=Path.of(System.getProperty("java.home"),"bin",
+                System.getProperty("os.name").toLowerCase(java.util.Locale.ROOT).contains("win")?"java.exe":"java");
+            String cp=base.resolve("classes")+java.io.File.pathSeparator+base.resolve("lib")+java.io.File.separator+"*";
+            var builder=new ProcessBuilder(javaExe.toString(),"-Duser.timezone=UTC","-Xms32m","-Xmx192m","-cp",cp,
+                "com.codeforgelabs.docgrid.index.IndexWorkMain");
+            var env=builder.environment();env.clear();
+            for(String key:java.util.List.of("SystemRoot","WINDIR","TEMP","TMP")){
+                String value=System.getenv(key);if(value!=null)env.put(key,value);
+            }
+            // ServiceConnection exposes a real JDBC URL; connection metadata does not expose a password.
+            try(var conn=jdbc.getDataSource().getConnection()){env.put("DOCGRID_EVENT_DB_URL",conn.getMetaData().getURL());}
+            env.put("DOCGRID_DB_INDEXER_PASSWORD","synthetic-index-work-password");
+            env.put("DOCGRID_INDEX_API_URL",endpoint().toString());
+            env.put("DOCGRID_INDEXER_USER","protocol-indexer");
+            env.put("DOCGRID_INDEXER_PASSWORD","synthetic-indexer-password-1234567890");
+            Path log=temporary.resolve("index-work-"+job+".log");
+            builder.redirectErrorStream(true).redirectOutput(log.toFile());
+            var child=builder.start();
+            try{
+                long deadline=System.nanoTime()+Duration.ofSeconds(45).toNanos();
+                while(System.nanoTime()<deadline){
+                    if(!child.isAlive())fail("Index worker exited: "+Files.readString(log));
+                    String state=jdbc.queryForObject("SELECT state FROM docgrid_index.index_admission WHERE job_id=?",String.class,job);
+                    if("INDEXED".equals(state))break;
+                    if("FAILED".equals(state))fail("Index worker failed: "+Files.readString(log));
+                    Thread.sleep(100);
+                }
+                assertEquals("INDEXED",jdbc.queryForObject("SELECT state FROM docgrid_index.index_admission WHERE job_id=?",String.class,job),
+                    ()->"Index worker timed out");
+                assertEquals("PACKAGED INDEX WORK",jdbc.queryForObject("SELECT content_text FROM docgrid_index.indexed_result WHERE job_id=?",String.class,job));
+                assertEquals(claim.ownerId(),jdbc.queryForObject("SELECT owner_id FROM docgrid_index.indexed_result WHERE job_id=?",UUID.class,job));
+                assertEquals(1,jdbc.queryForObject("SELECT count(*) FROM docgrid_index.indexed_result WHERE job_id=?",Integer.class,job));
+                System.out.println("DG015_PACKAGED_INDEX_WORK_VERIFIED");
+            }finally{
+                child.destroy();if(!child.waitFor(5,TimeUnit.SECONDS)){child.destroyForcibly();assertTrue(child.waitFor(10,TimeUnit.SECONDS));}
+            }
         }
     }
 

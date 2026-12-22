@@ -1,0 +1,21 @@
+services:
+  redis:
+    image: docker.io/library/redis@sha256:0c0e8ac24792a847348f32f0f319315f450ce05b497cc5ca73aaaa60021e3b45
+    environment:
+      DOCGRID_REDIS_PASSWORD: ${DOCGRID_REDIS_PASSWORD:?Set a distinct local Redis password}
+    user: redis
+    command:
+      - sh
+      - -ec
+      - |
+        case "$$DOCGRID_REDIS_PASSWORD" in *[!A-Za-z0-9_-]*) exit 2;; esac
+        if [ "$${#DOCGRID_REDIS_PASSWORD}" -lt 32 ] || [ "$${#DOCGRID_REDIS_PASSWORD}" -gt 128 ]; then exit 2; fi
+        hash=$$(printf '%s' "$$DOCGRID_REDIS_PASSWORD" | sha256sum | cut -d ' ' -f 1)
+        umask 077
+        printf 'user default off\nuser docgrid on #%s ~docgrid:search:* +get +set +ping +hello +client|setinfo +client|setname +select\n' "$$hash" > /tmp/docgrid-redis.acl
+        exec redis-server --bind 0.0.0.0 --protected-mode yes --aclfile /tmp/docgrid-redis.acl --save "" --appendonly no --maxmemory 64mb --maxmemory-policy allkeys-lru
+    ports:
+      - "127.0.0.1:${DOCGRID_REDIS_PORT:-56379}:6379"
+    cpus: 0.5
+    mem_limit: 192m
+    pids_limit: 128

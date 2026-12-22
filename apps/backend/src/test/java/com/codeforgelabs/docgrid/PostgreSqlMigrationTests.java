@@ -469,7 +469,7 @@ class PostgreSqlMigrationTests {
     static PostgreSQLContainer newPostgres() {
         // Keep this digest aligned with the PostgreSQL image in infrastructure/docker/compose.yml.
         var image = DockerImageName.parse(
-                "postgres@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9");
+                "pgvector/pgvector@sha256:5b07d56d9dff59b4dcfa6bb385f1870c9c4a2f30389bab4444e8d361e0739061").asCompatibleSubstituteFor("postgres");
         return new PostgreSQLContainer(image)
                 .withDatabaseName("docgrid_test")
                 .withInitScript("db/test-roles.sql")
