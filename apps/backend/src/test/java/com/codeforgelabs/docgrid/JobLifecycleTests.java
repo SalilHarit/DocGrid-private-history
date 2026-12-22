@@ -444,6 +444,82 @@ class JobLifecycleTests {
     }
 
     @Test
+    void completionCreatesExactlyOneUnpublishedEventWithResultMetadata() {
+        var claim = newClaim();
+        var result = descriptorFor(claim);
+        assertThat(repository.complete(claim.jobId(), claim.leaseToken(), result)).isTrue();
+        assertThat(repository.complete(claim.jobId(), claim.leaseToken(), result)).isFalse();
+
+        assertThat(outboxCount(claim.jobId())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("""
+                SELECT count(*) FROM docgrid.outbox_event
+                WHERE aggregate_id = ?
+                  AND aggregate_version = 1 AND type = 'JobCompleted'
+                  AND schema_version = 1 AND producer = 'docgrid-job'
+                  AND correlation_id = ? AND published_at IS NULL
+                  AND payload->>'jobId' = ?
+                  AND payload->>'documentId' = ?
+                  AND payload->>'versionId' = ?
+                  AND payload->>'workspaceId' = ?
+                  AND payload->>'processorVersion' = ?
+                  AND payload->>'resultSha256' = ?
+                  AND (payload->>'resultSizeBytes')::bigint = ?
+                  AND NOT jsonb_exists(payload, 'leaseToken')
+                  AND NOT jsonb_exists(payload, 'resultKey')
+                """, Long.class, claim.jobId(), claim.jobId(),
+                claim.jobId().toString(), claim.documentId().toString(),
+                claim.versionId().toString(), claim.workspaceId().toString(),
+                claim.processorVersion(), result.sha256(), result.sizeBytes())).isEqualTo(1L);
+    }
+
+    @Test
+    void staleAndExpiredCompletionCreateNoEvent() {
+        var claim = newClaim();
+        assertThat(repository.complete(claim.jobId(), UUID.randomUUID(),
+                descriptorFor(claim))).isFalse();
+        expire(claim);
+        assertThat(repository.complete(claim.jobId(), claim.leaseToken(),
+                descriptorFor(claim))).isFalse();
+        assertState(claim.jobId(), "RUNNING");
+        assertOutcome(claim, "RUNNING");
+        assertThat(outboxCount(claim.jobId())).isZero();
+    }
+
+    @Test
+    void outboxInsertFailureRollsBackResultAndAttemptCompletion() {
+        var claim = newClaim();
+        // Deliberate conflict: force failure after the result and attempt updates.
+        UUID conflictingEvent = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO docgrid.outbox_event
+                    (event_id, aggregate_id, aggregate_version, type,
+                     schema_version, producer, correlation_id, payload)
+                VALUES (?, ?, 1, 'JobCompleted', 1, 'docgrid-job', ?, '{}'::jsonb)
+                """, conflictingEvent, claim.jobId(), claim.jobId());
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                repository.complete(claim.jobId(), claim.leaseToken(), descriptorFor(claim)))
+                .isInstanceOf(org.springframework.dao.DuplicateKeyException.class);
+        assertState(claim.jobId(), "RUNNING");
+        assertOutcome(claim, "RUNNING");
+        assertThat(jdbc.queryForObject("""
+                SELECT result_key IS NULL AND result_sha256 IS NULL
+                    AND result_size_bytes IS NULL AND lease_token = ?
+                FROM docgrid.processing_job WHERE id = ?
+                """, Boolean.class, claim.leaseToken(), claim.jobId())).isTrue();
+        assertThat(outboxCount(claim.jobId())).isEqualTo(1L);
+        assertThat(jdbc.queryForObject("""
+                SELECT event_id FROM docgrid.outbox_event WHERE aggregate_id = ?
+                """, UUID.class, claim.jobId())).isEqualTo(conflictingEvent);
+    }
+
+    private long outboxCount(UUID jobId) {
+        return jdbc.queryForObject("""
+                SELECT count(*) FROM docgrid.outbox_event WHERE aggregate_id = ?
+                """, Long.class, jobId);
+    }
+
+
+    @Test
     void rejectsDescriptorForAnotherAttemptWithoutChangingState() {
         var claim = newClaim();
         for (String foreignKey : java.util.List.of(
