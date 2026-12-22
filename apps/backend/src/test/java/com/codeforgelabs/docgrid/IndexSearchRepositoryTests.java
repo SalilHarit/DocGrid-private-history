@@ -26,7 +26,7 @@ class IndexSearchRepositoryTests {
     }
     @AfterAll static void stop(){if(pg!=null)pg.stop();}
     @BeforeEach void reset(){
-        admin.execute("TRUNCATE docgrid_index.search_chunk,docgrid_index.indexed_result,docgrid_index.index_admission,docgrid_index.completed_job,docgrid_index.inbox_event");
+        admin.execute("TRUNCATE docgrid_index.embedding_work,docgrid_index.search_chunk,docgrid_index.indexed_result,docgrid_index.index_admission,docgrid_index.completed_job,docgrid_index.inbox_event");
     }
     private static org.flywaydb.core.api.configuration.FluentConfiguration migration(PostgreSQLContainer p){
         return Flyway.configure().dataSource(p.getJdbcUrl(),p.getUsername(),p.getPassword())
