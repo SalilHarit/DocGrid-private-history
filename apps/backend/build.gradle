@@ -103,3 +103,57 @@ tasks.named('test') {
     dependsOn tasks.named('workerDistribution')
     systemProperty 'docgrid.test.workerDist', layout.buildDirectory.dir('independent-worker').get().asFile.absolutePath
 }
+
+
+// DG-014 E5: separate executable event services with minimal runtime dependencies.
+sourceSets {
+    relay {
+        java.srcDirs = ['src/main/java', 'src/relay/java']
+        java.include 'com/codeforgelabs/docgrid/event/OutboxRepository.java',
+                     'com/codeforgelabs/docgrid/event/OutboxRelay.java',
+                     'com/codeforgelabs/docgrid/event/KafkaOutboxPublisher.java',
+                     'com/codeforgelabs/docgrid/event/RelayMain.java'
+    }
+    indexer {
+        java.srcDirs = ['src/main/java', 'src/indexer/java']
+        java.include 'com/codeforgelabs/docgrid/index/JobCompletedEvent.java',
+                     'com/codeforgelabs/docgrid/index/InboxRepository.java',
+                     'com/codeforgelabs/docgrid/index/KafkaInboxConsumer.java',
+                     'com/codeforgelabs/docgrid/index/IndexerMain.java'
+    }
+}
+dependencies {
+    relayImplementation 'org.springframework:spring-jdbc'
+    relayImplementation 'org.springframework.kafka:spring-kafka'
+    relayImplementation 'tools.jackson.core:jackson-databind'
+    relayImplementation 'org.slf4j:slf4j-api'
+    relayRuntimeOnly 'org.postgresql:postgresql'
+    relayRuntimeOnly 'ch.qos.logback:logback-classic'
+
+    indexerImplementation 'org.springframework:spring-jdbc'
+    indexerImplementation 'org.apache.kafka:kafka-clients'
+    indexerImplementation 'tools.jackson.core:jackson-databind'
+    indexerImplementation 'org.slf4j:slf4j-api'
+    indexerRuntimeOnly 'org.postgresql:postgresql'
+    indexerRuntimeOnly 'ch.qos.logback:logback-classic'
+}
+['relay','indexer'].each { service ->
+    def distribution = tasks.register(service + 'Distribution', Sync) {
+        dependsOn tasks.named(service + 'Classes')
+        into layout.buildDirectory.dir('independent-' + service)
+        from(sourceSets[service].output) { into 'classes' }
+        from(configurations[service + 'RuntimeClasspath']) { into 'lib' }
+        doFirst {
+            def forbidden = configurations[service + 'RuntimeClasspath']
+                .resolvedConfiguration.resolvedArtifacts.findAll {
+                    it.name.toLowerCase() =~ /hibernate|hikaricp|flyway|tomcat|spring-boot|pdfbox|aws-sdk|testcontainers/
+                }
+            if (!forbidden.empty) throw new GradleException("Forbidden event-service dependencies: " + forbidden)
+        }
+    }
+    tasks.named('test') {
+        dependsOn distribution
+        systemProperty 'docgrid.test.' + service + 'Dist',
+            layout.buildDirectory.dir('independent-' + service).get().asFile.absolutePath
+    }
+}
