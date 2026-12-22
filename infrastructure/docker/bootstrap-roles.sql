@@ -96,4 +96,31 @@ ALTER SCHEMA docgrid_index OWNER TO docgrid_migrator;
 REVOKE ALL ON SCHEMA docgrid_index FROM PUBLIC;
 REVOKE ALL ON SCHEMA docgrid FROM PUBLIC;
 GRANT USAGE ON SCHEMA docgrid TO docgrid_app, docgrid_relay;
+-- Bootstrap-owned extension; no application or migration DDL rights here.
+CREATE SCHEMA IF NOT EXISTS docgrid_vector;
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_namespace
+        WHERE nspname = 'docgrid_vector' AND nspowner = (current_user::regrole)::oid
+    ) THEN
+        RAISE EXCEPTION 'Unexpected docgrid_vector schema owner';
+    END IF;
+END $$;
+REVOKE ALL ON SCHEMA docgrid_vector FROM PUBLIC;
+REVOKE ALL ON SCHEMA docgrid_vector FROM docgrid_app, docgrid_relay,
+    docgrid_search_reader, docgrid_migrator, docgrid_indexer;
+CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA docgrid_vector VERSION '1.0.0';
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+        WHERE e.extname = 'vector' AND e.extversion = '1.0.0'
+          AND n.nspname = 'docgrid_vector'
+          AND e.extowner = (current_user::regrole)::oid
+    ) THEN
+        RAISE EXCEPTION 'Unexpected vector extension version, schema or owner';
+    END IF;
+END $$;
+GRANT USAGE ON SCHEMA docgrid_vector TO docgrid_migrator, docgrid_indexer;
 COMMIT;
