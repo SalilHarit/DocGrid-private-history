@@ -1,7 +1,7 @@
 # DocGrid | Engineering handoff v0.1
-Baseline: 2026-11-30 â€¢ Status: owner approved the design baseline and M01 kickoff
+Baseline: 2026-11-30 | Progress snapshot: 2026-12-22 | M08 in progress
 
-DocGrid is a self-hosted PDF processing and search project for learning Java backend engineering and distributed systems. The backend scaffold lives in `apps/backend`. Document upload and retrieval begin in M02.
+DocGrid is a self-hosted PDF processing and search project for learning Java backend engineering and distributed systems. The backend scaffold lives in `apps/backend`. The repository now includes document processing, independent workers, event-driven coordination and an in-progress search and embedding subsystem.
 
 [DG-013 local storage provisioning and security checks](docs/dg013-independent-worker-review.md#g0343-local-storage-security-regression)
 
@@ -16,11 +16,11 @@ DocGrid is a self-hosted PDF processing and search project for learning Java bac
 8. `planning/backlog.csv`, `planning/traceability.csv`, `docs/08-roadmap.md` â€” execution.
 9. `docs/adr/0001-baseline.md`, `docs/09-operations.md`, `docs/10-learning.md` â€” decisions, runbooks and learning.
 
-M01 covers repository setup, toolchain verification, the backend scaffold, and local database and build checks. Kafka, Kubernetes, distributed services, and frontend polish require milestone approval. All thresholds are proposed lab targets. The SRS controls scope and the API contract follows the SRS. Resolve conflicts through a reviewed change.
+The milestone plan is staged: Kafka and independent services were introduced in M06–M07; Kubernetes and release-hardening remain planned. All changes remain subject to milestone acceptance. All thresholds are proposed lab targets. The SRS controls scope and the API contract follows the SRS. Resolve conflicts through a reviewed change.
 
 ## M01 toolchain
 
-Use JDK 21 (verified with Temurin 21.0.10+7), Spring Boot 4.2.0 and the checked-in Gradle 9.9.3 Wrapper. The Wrapper checks the distribution SHA-256 on download. See [ADR-0002](docs/adr/0002-m01-toolchain.md) for the toolchain decision.
+Use JDK 21 (verified with Temurin 21.0.10+7), Spring Boot 4.2.1 and the checked-in Gradle 9.9.3 Wrapper. The Wrapper checks the distribution SHA-256 on download. See [ADR-0002](docs/adr/0002-m01-toolchain.md) for the toolchain decision.
 
 Start Docker Desktop with Linux containers. From a clean checkout, run the M01 verification from the repository root in PowerShell.
 
@@ -142,12 +142,57 @@ See the [operations runbook](docs/09-operations.md#m02-development-upload-recove
 for inspection, incident handling and offline reconciliation.
 
 
-## Engineering milestone status
+## Engineering progress and roadmap
 
-M01 through M03 accepted. M04 authorized.
+**Status as of 22 December 2026:** M01–M07 accepted; M08 implementation underway; M09–M12 planned. These are **milestone acceptance states**, not an estimate of percent engineering effort or production readiness.
 
-See [M02 milestone closure](docs/m02-owner-closure.md)
-for verification evidence and remaining limitations.
+```text
+Accepted  7/12  ███████░░░░░  58% of milestones
+Active    1/12  ▒
+Planned   4/12  ░░░░
+```
+
+| Milestone | Focus | Status | Evidence / next gate |
+| --- | --- | --- | --- |
+| M01 | Foundation, toolchain, PostgreSQL | Accepted | [Owner walkthrough](docs/m01-owner-walkthrough.md) |
+| M02 | Authenticated document lifecycle | Accepted | [Closure](docs/m02-owner-closure.md) |
+| M03 | Bounded PDF extraction | Accepted | [Closure](docs/m03-owner-closure.md) |
+| M04 | Durable jobs and idempotency | Accepted | [DG-010](docs/dg010-durable-job-submission-review.md) |
+| M05 | Module boundaries and contention | Accepted | [DG-012](docs/dg012-module-verification-review.md) |
+| M06 | Independent OCR worker and object storage | Accepted | [DG-013](docs/dg013-independent-worker-review.md) |
+| M07 | Kafka, outbox/inbox and service isolation | Accepted | [DG-014](docs/dg014-t08-verification.md) |
+| **M08** | **Search, comparison, Redis, embeddings and DAG** | **In progress** | [DG-015 merge #42](https://github.com/SalilHarit/DocGrid-private-history/pull/42); T09 and DG-016 pending |
+| M09 | OIDC, security and reconciliation | Planned | T10 |
+| M10 | Observability and delivery automation | Planned | T11 partial |
+| M11 | Kubernetes deployment and rollout | Planned | T11 complete |
+| M12 | Benchmarks, resilience and release evidence | Planned | T12–T14 |
+
+### Visual milestone timeline
+
+The diagram represents **delivery order, not calendar dates or elapsed time**. The original [12-week plan](docs/08-roadmap.md) is indicative and must be re-estimated against actual progress.
+
+```mermaid
+flowchart LR
+    A["M01–M03<br/>Foundation · Documents · PDF<br/>ACCEPTED"] --> B["M04–M05<br/>Jobs · Architecture<br/>ACCEPTED"]
+    B --> C["M06–M07<br/>Workers · Events<br/>ACCEPTED"]
+    C --> D["M08<br/>Search · Redis · Embeddings · DAG<br/>IN PROGRESS"]
+    D --> E["M09–M10<br/>Security · Observability<br/>PLANNED"]
+    E --> F["M11–M12<br/>Kubernetes · Evaluation<br/>PLANNED"]
+    classDef done fill:#dcfce7,stroke:#166534,color:#14532d
+    classDef active fill:#fef3c7,stroke:#92400e,color:#78350f
+    classDef planned fill:#e5e7eb,stroke:#64748b,color:#1f2937
+    class A,B,C done
+    class D active
+    class E,F planned
+```
+
+### Latest integration checkpoint: DG-015
+
+[PR #42](https://github.com/SalilHarit/DocGrid-private-history/pull/42) merged into `main` on **22 December 2026** (merge commit `aa5da823`). The integrated slice includes authorized lexical search, document comparison, a Redis candidate cache, pgvector-backed durable embedding work, and a separately packaged local Ollama embedding worker.
+
+**Verified locally:** on source commit `f31edb5`, `clean test embeddingDistribution --no-daemon --rerun-tasks` completed `BUILD SUCCESSFUL` (19 Gradle tasks). An isolated real-model smoke produced a 768-dimensional near-unit-norm vector and an `EMBEDDED` work item. These results do not establish crash-recovery or full M08 acceptance.
+
+**Remaining M08 gates:** final test-count/skip review; worker crash/restart, concurrent claim, expired-lease fencing and model retry tests; semantic retrieval quality and authorization checks; DG-016 DAG implementation and T09 acceptance. See the [roadmap and acceptance notes](docs/08-roadmap.md).
 
 ## Native PDF text extraction
 
@@ -170,7 +215,7 @@ The development API accepts durable extraction requests:
 Submission requires authentication, CSRF protection, an
 Idempotency-Key header and an owned document version ID.
 
-Jobs return QUEUED. Worker execution is not yet enabled.
+This section records the original M04 submission contract. Independent execution was introduced in later milestones; see the current progress table above.
 
 See [DG-010 review](docs/dg010-durable-job-submission-review.md).
 
@@ -187,4 +232,4 @@ tests, JVM profiling and mixed HTTP/background workloads.
 
 See [DG-012 engineering review](docs/dg012-module-verification-review.md).
 
-M05 owner acceptance remains pending.
+This section preserves the original DG-012 verification baseline. See the current milestone status above.
