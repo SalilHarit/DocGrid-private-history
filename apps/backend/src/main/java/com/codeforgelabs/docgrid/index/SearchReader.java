@@ -18,6 +18,7 @@ import org.springframework.stereotype.Component;
 public final class SearchReader {
     private final HikariDataSource pool;
     private final IndexSearchRepository search;
+    private final IndexComparisonRepository comparison;
     private final RedisSearchCandidateCache cache;
 
     public SearchReader(@Value("${spring.datasource.url}") String url,
@@ -40,10 +41,15 @@ public final class SearchReader {
         config.addDataSourceProperty("socketTimeout","8");
         pool=new HikariDataSource(config);
         search=new IndexSearchRepository(pool);
+        comparison=new IndexComparisonRepository(pool);
     }
     public List<IndexSearchRepository.Hit> find(UUID workspace,UUID owner,String query,int limit){
         return cache==null ? search.find(workspace,owner,query,limit)
             : cache.find(workspace,owner,search.generation(workspace,owner),query,limit,()->search.find(workspace,owner,query,limit));
+    }
+    public IndexComparisonRepository.Comparison compare(UUID workspace,UUID owner,
+            IndexComparisonRepository.Reference left,IndexComparisonRepository.Reference right){
+        return comparison.compare(workspace,owner,left,right);
     }
     @PreDestroy public void close(){pool.close();}
 }

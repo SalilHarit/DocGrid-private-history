@@ -88,7 +88,8 @@ class DocumentSearchApiTests {
     private static UUID version(UUID document,int n){
         UUID object=UUID.randomUUID(),version=UUID.randomUUID();
         admin.update("INSERT INTO docgrid.stored_object(id,storage_key,sha256,size_bytes,created_at) VALUES (?,?,?,1,clock_timestamp())",
-            object,object.toString(),new byte[32]);
+            object,object.toString(),java.nio.ByteBuffer.allocate(32)
+                .putLong(object.getMostSignificantBits()).putLong(object.getLeastSignificantBits()).array());
         admin.update("""
             INSERT INTO docgrid.document_version(id,document_id,version_no,object_id,media_type,duplicate_detected_at_upload)
             VALUES (?,?,?,?,'application/pdf',false)
@@ -96,6 +97,9 @@ class DocumentSearchApiTests {
         return version;
     }
     private static UUID project(Doc doc,String body,UUID projectedOwner,boolean wrongDigest){
+        return project(doc,body,projectedOwner,wrongDigest,"EXTRACTED");
+    }
+    private static UUID project(Doc doc,String body,UUID projectedOwner,boolean wrongDigest,String outcome){
         UUID job=UUID.randomUUID(),attempt=UUID.randomUUID(),event=UUID.randomUUID();
         byte[] digest=new byte[32],otherDigest=new byte[32];otherDigest[0]=1;
         String key="job-results/"+job+"/"+attempt+"/result.json";
@@ -113,11 +117,11 @@ class DocumentSearchApiTests {
                 processor_version,result_sha256,result_size_bytes,occurred_at)
             VALUES (?,?,?,?,?,'native-pdf-v1',?,100,clock_timestamp())
             """,job,event,doc.document(),doc.version(),doc.owner().workspaceId(),wrongDigest?otherDigest:digest);
-        admin.update("UPDATE docgrid_index.index_admission SET state='INDEXED' WHERE job_id=?",job);
+        admin.update("UPDATE docgrid_index.index_admission SET state=? WHERE job_id=?","OCR_REQUIRED".equals(outcome)?"NO_TEXT":"INDEXED",job);
         admin.update("""
             INSERT INTO docgrid_index.indexed_result(job_id,owner_id,outcome,content_text)
-            VALUES (?,?,'EXTRACTED',?)
-            """,job,projectedOwner,body);
+            VALUES (?,?,?,?)
+            """,job,projectedOwner,outcome,body);
         return job;
     }
     private HttpResponse<String> get(String user,String pass,String q,int limit)throws Exception{
@@ -219,6 +223,101 @@ class DocumentSearchApiTests {
         var fresh=get(OWNER,PASS,"generationkeyword",20);
         assertEquals(200,fresh.statusCode(),fresh.body());
         assertEquals(2,json.readTree(fresh.body()).get("items").size());
+    }
+    private HttpResponse<String> compare(String user,String pass,UUID left,UUID right)throws Exception{
+        var builder=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+"/api/v1/compare?left="+left+"&right="+right))
+            .timeout(Duration.ofSeconds(20)).GET();
+        if(user!=null)builder.header("Authorization","Basic "+
+            Base64.getEncoder().encodeToString((user+":"+pass).getBytes(StandardCharsets.UTF_8)));
+        try(var http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()){
+            return http.send(builder.build(),HttpResponse.BodyHandlers.ofString());
+        }
+    }
+    @Test void exactBinaryComparisonIndependentOfIndex()throws Exception{
+        var a=document(OWNER,"Exact left");var b=document(OWNER,"Exact right");
+        admin.update("""
+            UPDATE docgrid.stored_object SET sha256=(
+                SELECT o.sha256 FROM docgrid.stored_object o JOIN docgrid.document_version v ON v.object_id=o.id WHERE v.id=?
+            ) WHERE id=(SELECT object_id FROM docgrid.document_version WHERE id=?)
+            """,a.version(),b.version());
+        var res=compare(OWNER,PASS,a.document(),b.document());
+        assertEquals(200,res.statusCode(),res.body());
+        assertEquals("EXACT_BYTES",json.readTree(res.body()).get("status").asText());
+        assertTrue(res.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+        assertFalse(json.readTree(res.body()).get("suggestedNearDuplicate").asBoolean());
+    }
+    @Test void labeledLexicalComparisonBaselineAndKnownOrderLimitation()throws Exception{
+        var source=document(OWNER,"Baseline");
+        project(source,"customer approves payment vendor rejects invoice today",source.owner().ownerId(),false);
+        String[] samples={
+            "customer approves payment vendor rejects invoice today promptly",
+            "customer approves payment vendor rejects invoice",
+            "garden flower mountain river ocean cloud",
+            "vendor approves payment customer rejects invoice today"
+        };
+        // Last example deliberately labeled unrelated in meaning despite identical vocabulary:
+        // unigram Jaccard cannot distinguish word-order semantics.
+        boolean[] labels={true,true,false,false};
+        int tp=0,fp=0,fn=0,tn=0;
+        for(int i=0;i<samples.length;i++){
+            var other=document(OWNER,"Comparison candidate "+i);
+            project(other,samples[i],other.owner().ownerId(),false);
+            var res=compare(OWNER,PASS,source.document(),other.document());
+            assertEquals(200,res.statusCode(),res.body());
+            var body=json.readTree(res.body());
+            assertEquals("TEXT_COMPARED",body.get("status").asText());
+            double expected=switch(i){case 0->7.0/8.0;case 1->6.0/7.0;case 2->0.0;default->1.0;};
+            assertEquals(expected,body.get("score").asDouble(),1e-9);
+            boolean predicted=body.get("suggestedNearDuplicate").asBoolean();
+            if(predicted&&labels[i])tp++;
+            else if(predicted)fp++;
+            else if(labels[i])fn++;
+            else tn++;
+        }
+        assertEquals(2,tp);assertEquals(1,fp);assertEquals(0,fn);assertEquals(1,tn);
+        System.out.printf(Locale.ROOT,"DG015_LEXICAL_FIXTURE_METRICS TP=%d FP=%d FN=%d TN=%d PRECISION=%.4f RECALL=%.4f%n",
+            tp,fp,fn,tn,(double)tp/(tp+fp),(double)tp/(tp+fn));
+    }
+    @Test void comparisonAuthorizationAndInputBoundaries()throws Exception{
+        var a=document(OWNER,"Owned comparison");var b=document(OTHER,"Foreign comparison");
+        var inaccessible=compare(OWNER,PASS,a.document(),b.document());
+        assertEquals(404,inaccessible.statusCode());
+        assertEquals(404,compare(OWNER,PASS,a.document(),UUID.randomUUID()).statusCode());
+        assertEquals(400,compare(OWNER,PASS,a.document(),a.document()).statusCode());
+        assertEquals(401,compare(null,null,a.document(),b.document()).statusCode());
+        assertEquals(403,compare("search-worker","synthetic-search-worker-password-123456789",a.document(),b.document()).statusCode());
+    }
+    @Test void pendingNoTextAndInsufficientTextAreNotSimilar()throws Exception{
+        var a=document(OWNER,"Ready");var pending=document(OWNER,"Pending");
+        project(a,"one two three four five six",a.owner().ownerId(),false);
+        var response=compare(OWNER,PASS,a.document(),pending.document());
+        assertEquals(200,response.statusCode(),response.body());
+        assertEquals("INDEX_PENDING",json.readTree(response.body()).get("status").asText());
+        var noText=document(OWNER,"No text");
+        project(noText,"",noText.owner().ownerId(),false,"OCR_REQUIRED");
+        response=compare(OWNER,PASS,a.document(),noText.document());
+        assertEquals(200,response.statusCode(),response.body());
+        assertEquals("NO_TEXT",json.readTree(response.body()).get("status").asText());
+        var shortText=document(OWNER,"Short");
+        project(shortText,"one two",shortText.owner().ownerId(),false);
+        response=compare(OWNER,PASS,a.document(),shortText.document());
+        assertEquals(200,response.statusCode(),response.body());
+        assertEquals("INSUFFICIENT_TEXT",json.readTree(response.body()).get("status").asText());
+        assertFalse(json.readTree(response.body()).get("suggestedNearDuplicate").asBoolean());
+    }
+    @Test void comparisonRejectsStaleOrMismatchedProjection()throws Exception{
+        var a=document(OWNER,"Correct");var b=document(OWNER,"Wrong descriptor");
+        project(a,"one two three four five six",a.owner().ownerId(),false);
+        project(b,"one two three four five six",b.owner().ownerId(),true);
+        var res=compare(OWNER,PASS,a.document(),b.document());
+        assertEquals(200,res.statusCode(),res.body());
+        assertEquals("INDEX_PENDING",json.readTree(res.body()).get("status").asText());
+        var fresh=document(OWNER,"Fresh");
+        project(fresh,"one two three four five six",fresh.owner().ownerId(),false);
+        version(fresh.document(),2);
+        res=compare(OWNER,PASS,a.document(),fresh.document());
+        assertEquals(200,res.statusCode(),res.body());
+        assertEquals("INDEX_PENDING",json.readTree(res.body()).get("status").asText());
     }
     @Test void readerFailureFailsClosed()throws Exception{
         admin.execute("REVOKE SELECT (lexemes) ON docgrid_index.search_chunk FROM docgrid_search_reader");
