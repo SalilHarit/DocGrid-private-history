@@ -37,7 +37,7 @@ class InboxConsumerTests {
         kafka.start();
     }
     @AfterAll static void cleanup(){try{if(kafka!=null)kafka.stop();}finally{if(postgres!=null)postgres.stop();}}
-    @BeforeEach void reset(){admin.execute("TRUNCATE docgrid_index.index_admission, docgrid_index.completed_job, docgrid_index.inbox_event");}
+    @BeforeEach void reset(){admin.execute("TRUNCATE docgrid_index.indexed_result, docgrid_index.index_admission, docgrid_index.completed_job, docgrid_index.inbox_event");}
     private record Fixture(String key,String body,OutboxRepository.Event event){}
     private Fixture fixture(UUID job,UUID id){
         var payload=mapper.createObjectNode();
@@ -165,7 +165,7 @@ class InboxConsumerTests {
                 VALUES (?,?,?,?,?,'native-pdf-v1',?,100,clock_timestamp())
                 """,job,event,UUID.randomUUID(),UUID.randomUUID(),UUID.randomUUID(),new byte[32]);
             var flyway=Flyway.configure().dataSource(pg.getJdbcUrl(),pg.getUsername(),pg.getPassword())
-                .schemas("docgrid").defaultSchema("docgrid").load();
+                .schemas("docgrid").defaultSchema("docgrid").target(org.flywaydb.core.api.MigrationVersion.fromVersion("13")).load();
             assertThat(flyway.migrate().migrationsExecuted).isEqualTo(1);
             assertThat(db.queryForObject("SELECT count(*) FROM docgrid_index.index_admission WHERE job_id=?",Long.class,job)).isEqualTo(1L);
             assertThat(db.queryForObject("SELECT count(*) FROM docgrid_index.inbox_event WHERE event_id=?",Long.class,event)).isEqualTo(1L);

@@ -119,7 +119,10 @@ sourceSets {
         java.include 'com/codeforgelabs/docgrid/index/JobCompletedEvent.java',
                      'com/codeforgelabs/docgrid/index/InboxRepository.java',
                      'com/codeforgelabs/docgrid/index/KafkaInboxConsumer.java',
-                     'com/codeforgelabs/docgrid/index/IndexerMain.java'
+                     'com/codeforgelabs/docgrid/index/IndexerMain.java',
+                     'com/codeforgelabs/docgrid/index/IndexWorkRepository.java',
+                     'com/codeforgelabs/docgrid/index/IndexResultClient.java',
+                     'com/codeforgelabs/docgrid/index/IndexWorkMain.java'
     }
 }
 dependencies {
