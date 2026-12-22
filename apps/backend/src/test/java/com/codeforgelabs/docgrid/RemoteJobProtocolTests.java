@@ -68,7 +68,10 @@ import static org.junit.jupiter.api.Assertions.*;
         "DOCGRID_WORKER_SECOND_PASSWORD=synthetic-worker-b-password-1234567890",
         "docgrid.storage.provider=s3",
         "docgrid.jobs.remote.enabled=true",
-        "docgrid.jobs.enabled=false"
+        "docgrid.jobs.enabled=false",
+        "docgrid.index.results.enabled=true",
+        "DOCGRID_INDEXER_USER=protocol-indexer",
+        "DOCGRID_INDEXER_PASSWORD=synthetic-indexer-password-1234567890"
 })
 @Timeout(120)
 class RemoteJobProtocolTests {
@@ -242,6 +245,56 @@ class RemoteJobProtocolTests {
                     .timeout(Duration.ofSeconds(15)).header("Authorization", basic(A, PA)).GET().build();
             assertEquals(403, http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode());
         }
+    }
+
+    @Test void indexerReadsOnlyCommittedVerifiedResultWithDistinctIdentity() throws Exception {
+        try (var fixture=fixture(); var a=client(A,PA);
+                var http=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+                    .followRedirects(HttpClient.Redirect.NEVER).build()) {
+            var claim=a.claimRemote().orElseThrow().claim();
+            UUID job=claim.jobId(),token=claim.leaseToken();
+            assertEquals(fixture.job(),job);
+            String text="DOCGRID INDEX RESULT";
+            fixture.resultKey=PublishedResult.keyFor(job,token);
+            var result=results.publish(job,token,new ResultContent(claim.documentId(),"EXTRACTED",text));
+            assertEquals(404,indexGet(http,job,UUID.randomUUID(),"protocol-indexer","synthetic-indexer-password-1234567890").statusCode());
+            assertTrue(a.complete(job,token,result));
+            UUID event=jdbc.queryForObject("SELECT event_id FROM docgrid.outbox_event WHERE aggregate_id=?",UUID.class,job);
+            var response=indexGet(http,job,event,"protocol-indexer","synthetic-indexer-password-1234567890");
+            assertEquals(200,response.statusCode());
+            assertTrue(response.headers().firstValue("Cache-Control").orElse("").contains("no-store"));
+            var body=json.readTree(response.body());
+            assertEquals(job.toString(),body.get("jobId").asText());
+            assertEquals(event.toString(),body.get("eventId").asText());
+            assertEquals(claim.documentId().toString(),body.get("documentId").asText());
+            assertEquals(claim.versionId().toString(),body.get("versionId").asText());
+            assertEquals(claim.workspaceId().toString(),body.get("workspaceId").asText());
+            assertEquals(claim.ownerId().toString(),body.get("ownerId").asText());
+            assertEquals(result.sha256(),body.get("resultSha256").asText());
+            assertEquals(result.sizeBytes(),body.get("resultSizeBytes").asLong());
+            assertEquals(text,body.get("text").asText());
+            assertFalse(body.has("leaseToken"));assertFalse(body.has("resultKey"));
+            assertEquals(401,indexGet(http,job,event,null,null).statusCode());
+            assertEquals(401,indexGet(http,job,event,"protocol-indexer","wrong").statusCode());
+            assertEquals(403,indexGet(http,job,event,OWNER,"protocol-test-user").statusCode());
+            assertEquals(403,indexGet(http,job,event,A,PA).statusCode());
+            assertEquals(404,indexGet(http,job,UUID.randomUUID(),"protocol-indexer","synthetic-indexer-password-1234567890").statusCode());
+            var publicRequest=HttpRequest.newBuilder(endpoint().resolve("/api/v1/documents"))
+                .header("Authorization",basic("protocol-indexer","synthetic-indexer-password-1234567890")).GET().build();
+            assertEquals(403,http.send(publicRequest,HttpResponse.BodyHandlers.discarding()).statusCode());
+            recovery.deleteObject(r->r.bucket("docgrid-results").key(result.key()));
+            fixture.resultKey=null;
+            var missing=indexGet(http,job,event,"protocol-indexer","synthetic-indexer-password-1234567890");
+            assertEquals(422,missing.statusCode());
+            assertFalse(missing.body().contains(text));
+        }
+    }
+
+    private HttpResponse<String> indexGet(HttpClient http,UUID job,UUID event,String user,String password)throws Exception{
+        var b=HttpRequest.newBuilder(endpoint().resolve("/internal/v1/index/results/"+job+"/"+event))
+            .header("X-DocGrid-Indexer","1").timeout(Duration.ofSeconds(20));
+        if(user!=null)b.header("Authorization",basic(user,password));
+        return http.send(b.GET().build(),HttpResponse.BodyHandlers.ofString());
     }
 
     private int raw(HttpClient http, String path, String user, String password, String body) throws Exception {

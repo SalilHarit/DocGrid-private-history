@@ -37,7 +37,9 @@ class DevSecurityConfiguration {
             @Value("${DOCGRID_WORKER_USER:}") String worker,
             @Value("${DOCGRID_WORKER_PASSWORD:}") String workerPassword,
             @Value("${DOCGRID_WORKER_SECOND_USER:}") String secondWorker,
-            @Value("${DOCGRID_WORKER_SECOND_PASSWORD:}") String secondWorkerPassword) {
+            @Value("${DOCGRID_WORKER_SECOND_PASSWORD:}") String secondWorkerPassword,
+            @Value("${DOCGRID_INDEXER_USER:}") String indexer,
+            @Value("${DOCGRID_INDEXER_PASSWORD:}") String indexerPassword) {
         if (username.isBlank() || password.isBlank()) {
             throw new IllegalArgumentException("The primary dev user requires a username and password");
         }
@@ -68,6 +70,16 @@ class DevSecurityConfiguration {
             users.createUser(User.withUsername(secondWorker)
                     .password(encoder.encode(secondWorkerPassword)).roles("WORKER").build());
         }
+        if (!indexer.isEmpty() || !indexerPassword.isEmpty()) {
+            if (!indexer.matches("[a-zA-Z0-9_-]{1,64}") || indexerPassword.length() < 32
+                    || users.userExists(indexer) || indexerPassword.equals(password)
+                    || indexerPassword.equals(secondPassword) || indexerPassword.equals(workerPassword)
+                    || indexerPassword.equals(secondWorkerPassword)) {
+                throw new IllegalArgumentException("Distinct indexer credentials required");
+            }
+            users.createUser(User.withUsername(indexer)
+                    .password(encoder.encode(indexerPassword)).roles("INDEXER").build());
+        }
         return users;
     }
 
@@ -76,6 +88,7 @@ class DevSecurityConfiguration {
         http.authorizeHttpRequests(requests -> requests
                 .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
                 .requestMatchers("/internal/v1/jobs/**").hasRole("WORKER")
+                .requestMatchers("/internal/v1/index/**").hasRole("INDEXER")
                 .anyRequest().hasRole("USER"));
         http.csrf(csrf -> csrf.ignoringRequestMatchers("/internal/v1/jobs/**"));
         http.httpBasic(basic -> basic.authenticationEntryPoint((request, response, failure) ->
