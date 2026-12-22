@@ -20,6 +20,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.containers.GenericContainer;
 import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -29,7 +30,10 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,
     useMainMethod=SpringBootTest.UseMainMethod.ALWAYS,properties={
     "docgrid.test.suite=authorized-search",
-    "docgrid.search.enabled=true","docgrid.jobs.enabled=false","docgrid.jobs.remote.enabled=false",
+    "docgrid.search.enabled=true","docgrid.search.cache.enabled=true",
+    "docgrid.search.cache.ttl-seconds=60",
+    "DOCGRID_REDIS_PASSWORD=synthetic-redis-cache-password-123456789",
+    "docgrid.jobs.enabled=false","docgrid.jobs.remote.enabled=false",
     "docgrid.storage.provider=local",
     "spring.security.user.name=search-owner","spring.security.user.password=synthetic-search-owner",
     "DOCGRID_DEV_PASSWORD=synthetic-search-owner",
@@ -43,6 +47,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class DocumentSearchApiTests {
     private static final PostgreSQLContainer pg=PostgreSqlMigrationTests.newPostgres();
     private static JdbcTemplate admin;
+    private static final GenericContainer<?> redis=RedisSearchCandidateCacheTests.newRedis();
     @TempDir static Path temp;
     @LocalServerPort int port;
     @Autowired JsonMapper json;
@@ -59,6 +64,9 @@ class DocumentSearchApiTests {
             admin.execute("ALTER ROLE docgrid_app LOGIN PASSWORD 'synthetic-search-app'");
             admin.execute("ALTER ROLE docgrid_search_reader LOGIN PASSWORD '"+READER_PASS+"'");
         }
+        if(!redis.isRunning())redis.start();
+        registry.add("docgrid.redis.host",redis::getHost);
+        registry.add("docgrid.redis.port",()->redis.getMappedPort(6379));
         registry.add("spring.datasource.url",pg::getJdbcUrl);
         registry.add("spring.datasource.username",()->"docgrid_app");
         registry.add("spring.datasource.password",()->"synthetic-search-app");
@@ -67,7 +75,7 @@ class DocumentSearchApiTests {
         registry.add("spring.flyway.password",pg::getPassword);
         registry.add("docgrid.storage.root",()->temp.resolve("storage").toString());
     }
-    @AfterAll static void stop(){if(pg.isRunning())pg.stop();}
+    @AfterAll static void stop(){if(redis.isRunning())redis.stop();if(pg.isRunning())pg.stop();}
 
     private record Doc(UUID document, UUID version,LocalDocumentOwner owner){}
     private static Doc document(String user,String title){
@@ -179,6 +187,26 @@ class DocumentSearchApiTests {
         assertThatThrownBy(()->jdbc.queryForList("SELECT id FROM docgrid.processing_job"))
             .isInstanceOf(org.springframework.dao.DataAccessException.class);
         assertFalse(admin.queryForObject("SELECT has_any_column_privilege('docgrid_app','docgrid_index.search_chunk','SELECT')",Boolean.class));
+    }
+    @Test void cachedCandidatesStillRequireAuthoritativeCurrentVersion()throws Exception{
+        var doc=document(OWNER,"Cached document");
+        project(doc,"cacheauthorizationkeyword",doc.owner().ownerId(),false);
+        var first=get(OWNER,PASS,"cacheauthorizationkeyword",20);
+        assertEquals(200,first.statusCode(),first.body());
+        assertEquals(1,json.readTree(first.body()).get("items").size());
+        // If this query misses Redis, the revoked reader permission forces 503.
+        admin.execute("REVOKE SELECT (lexemes) ON docgrid_index.search_chunk FROM docgrid_search_reader");
+        try{
+            var warm=get(OWNER,PASS,"cacheauthorizationkeyword",20);
+            assertEquals(200,warm.statusCode(),warm.body());
+            assertEquals(1,json.readTree(warm.body()).get("items").size());
+            version(doc.document(),2);
+            var stale=get(OWNER,PASS,"cacheauthorizationkeyword",20);
+            assertEquals(200,stale.statusCode(),stale.body());
+            assertEquals(0,json.readTree(stale.body()).get("items").size());
+        }finally{
+            admin.execute("GRANT SELECT (lexemes) ON docgrid_index.search_chunk TO docgrid_search_reader");
+        }
     }
     @Test void readerFailureFailsClosed()throws Exception{
         admin.execute("REVOKE SELECT (lexemes) ON docgrid_index.search_chunk FROM docgrid_search_reader");
