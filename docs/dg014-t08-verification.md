@@ -22,4 +22,6 @@ Kafka delivery. The output must be inspected before acceptance.
 - Full backend regression: 356/356 passed.
 - Failures, errors and skipped tests: 0.
 - Broker outage and forced relay termination verified.
-- Formal milestone acceptance and remote integration pending.
+- M07 owner accepted on 22 December 2026. Remote integration pending.
+
+Hosted CI and credential remediation remain deferred. Acceptance is limited to verified local functional scope.
